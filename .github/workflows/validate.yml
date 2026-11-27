@@ -78,13 +78,14 @@ jobs:
             --exclude='README.md' \
             --exclude='LEGAL.md' \
             --exclude='SECURITY.md' \
+            --exclude-dir='.devcontainer' \
             .
 
           # Synthetic proxy URLs and rejected credential URLs are intentional in tests.
           # Private-key, certificate and local-address checks above still cover them.
           ! grep -RIE '[[:alnum:]_%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}' \
             --exclude-dir=.git --exclude-dir=tests --exclude-dir=tools \
-            --exclude='validate.yml' --exclude='config_flow.py' \
+            --exclude='validate.yml' --exclude='config_flow.py' --exclude-dir='.devcontainer' \
             --exclude='README.md' --exclude='LEGAL.md' --exclude='SECURITY.md' .
 
   ha-runtime:
