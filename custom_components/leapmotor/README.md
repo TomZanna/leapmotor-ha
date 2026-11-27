@@ -46,7 +46,9 @@ Available data includes:
 - Scheduled charging window and recurrence details
 - Scheduled charging flag as a read-only binary sensor
 - Charging schedule switch for enabling/disabling the existing schedule while
-  preserving start time, end time, recurrence, and charge limit
+  preserving start time, end time, recurrence, and charge limit. T03 uses the
+  same command 190 path, which has no verified effect on that model, so writes
+  may be ignored by the car
 - One-touch vehicle preparation services for immediate and scheduled climate,
   front-seat comfort, steering-wheel heat, mirror heat, and optional navigation
   sync on supported vehicles
@@ -283,6 +285,11 @@ data:
 The charge-limit number uses Home Assistant's automatic control mode. Moving
 the slider sends the value when released. Automations can use `number.set_value`
 or the integration-specific `leapmotor.set_charge_limit` action shown above.
+
+On T03 the charge-limit number and the charging-schedule switch send command
+190, which has no verified effect on that model. Writes may be ignored by the
+car, and the read-only charge limit keeps its `unverified` reliability
+attributes.
 
 Disable the charging schedule:
 

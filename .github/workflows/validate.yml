@@ -116,5 +116,5 @@ jobs:
         run: python tools/ha_cn_runtime.py -v
       - name: Test region isolation and existing EU entries
         run: python tools/ha_region_runtime.py -v
-      - name: Test diagnostics, entity defaults and T03 service boundary offline
+      - name: Test diagnostics, entity defaults and charging service path offline
         run: python tools/ha_issue_runtime.py -v

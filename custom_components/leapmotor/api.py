@@ -81,7 +81,6 @@ from .history_helpers import (
     summarize_mileage_energy_detail,
 )
 from .model_helpers import (
-    charging_plan_control_supported,
     VehicleStatusPathResolver,
     climate_off_payload,
     native_window_open_position,
@@ -616,11 +615,6 @@ class LeapmotorApiClient:
     ) -> dict[str, Any]:
         """Update the charging plan command payload while preserving existing values."""
         vehicle = self._find_vehicle_by_vin(vin)
-        if not charging_plan_control_supported(vehicle.car_type):
-            raise LeapmotorApiError(
-                "Charging-plan control (charge limit and schedule) is not supported "
-                "by this integration for T03. Set it in the vehicle; readback remains available."
-            )
         try:
             status_json = self.get_vehicle_status(vehicle)
         except LeapmotorApiError as exc:
@@ -2250,7 +2244,6 @@ def normalize_vehicle(
             "status_payload_keys": status_payload_keys,
             "status_signal_count": len(signal),
             "status_has_config": bool(config),
-            "charging_plan_control_supported": charging_plan_control_supported(vehicle.car_type),
             "charging_plan_start_raw": charge_plan.get("beginTime"),
             "charge_limit_plan_raw": charge_plan.get("percent"),
             "charge_limit_named_status_raw": status_data.get("chargesocSetting"),

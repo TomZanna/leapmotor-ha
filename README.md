@@ -98,10 +98,10 @@ raw diagnostic sensor defaults.
   unlock, climate, windows, trunk, sunshade, charge limit, and send destination
   to navigation.
 - Charging schedule switch for enabling/disabling the existing schedule while
-  preserving start time, end time, recurrence, and charge limit. Charge-limit
-  and charging-schedule writes are not supported for T03 by this integration;
-  use the vehicle or official app controls. Owners report that T03 app controls
-  appear during active charging; that write path still needs a verified capture.
+  preserving start time, end time, recurrence, and charge limit. T03 uses the
+  same command 190 path, which has no verified effect on that model, so writes
+  may be ignored by the car. Owners report that T03 app controls appear during
+  active charging; that write path still needs a verified capture.
   Read-only T03 charge-limit values can be stale or defaults even while charging;
   their `reliability` attribute is `unverified` and `source` identifies the plan field.
 - T03 wallbox pauses with the observed idle signal combination are reported as

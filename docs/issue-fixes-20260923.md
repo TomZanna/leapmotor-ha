@@ -8,16 +8,15 @@
 - **Stored battery energy (#71):** Available energy uses `energy_storage` with
   `measurement`, retaining its entity ID, values and kWh unit. This combination
   is supported by the declared minimum HA version, 2025.3.0.
-- **T03 charge controls (#70/#72):** The integration no longer creates the
-  charge-limit number or charging-schedule switch for T03. Its current command
-  190 path has no verified effect on the reported T03, even while awake.
-  Direct service/API writes also fail clearly before sending a command. This
-  restriction does not claim that every T03 firmware lacks the capability.
-  Set the limit in the vehicle; the read-only charge-limit sensor remains.
-  Old registry entries can remain unavailable after upgrading and may be
-  removed from HA's entity settings. Other models retain their controls, but
-  writes require a complete current plan (including enabled state) rather than
-  inventing missing schedule settings.
+- **T03 charge controls (#70/#72):** The charge-limit number and
+  charging-schedule switch are created for every model, including T03. The
+  current command 190 path has no verified effect on the reported T03, even
+  while awake, so writes may be ignored by the car. This does not claim that
+  every T03 firmware lacks the capability, and the charge-limit readback and
+  completeness caveats still apply. Old registry entries can remain unavailable
+  after upgrading and may be removed from HA's entity settings. Writes require
+  a complete current plan (including enabled state) rather than inventing
+  missing schedule settings.
 - **Incomplete schedule readback (#72):** A start time without an enabled-state
   field is not shown as a confirmed schedule. The diagnostic field
   `charging_plan_start_raw` preserves the reported time. A valid midnight start

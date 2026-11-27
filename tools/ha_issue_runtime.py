@@ -17,7 +17,6 @@ from unittest.mock import AsyncMock, Mock, patch
 
 from homeassistant import auth, config_entries, loader
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import area_registry, device_registry, entity_registry, frame
 from homeassistant.setup import async_setup_component
 
@@ -118,18 +117,27 @@ class IssueRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assert_private_values_absent(exported)
         self.assertEqual(coordinator.data, before)
 
-    async def test_t03_controls_absent_and_service_rejected(self):
+    async def test_t03_charge_controls_available_through_services(self):
         entry = await self.load_entry()
+        self.client.get_vehicle_status.return_value = {"data": {"config": {"3": {
+            "isEnable": 1, "percent": 95, "beginTime": "00:00", "endTime": "06:00",
+            "cycles": "1,2,3,4,5,6,7"}}}}
+        self.client._remote_control_raw.reset_mock()
+        coordinator = self.hass.data["leapmotor"][entry.entry_id]
+        coordinator.schedule_remote_followup_refresh = Mock()
         registry = entity_registry.async_get(self.hass)
-        self.assertIsNone(registry.async_get_entity_id("number", "leapmotor", f"{VIN}_charge_limit_setting"))
-        self.assertIsNone(registry.async_get_entity_id("switch", "leapmotor", f"{VIN}_charging_schedule"))
-        limit_id = registry.async_get_entity_id("sensor", "leapmotor", f"{VIN}_charge_limit_percent")
+        limit_id = registry.async_get_entity_id(
+            "number", "leapmotor", f"{VIN}_charge_limit_setting")
+        schedule_id = registry.async_get_entity_id(
+            "switch", "leapmotor", f"{VIN}_charging_schedule")
+        self.assertIsNotNone(limit_id)
+        self.assertIsNotNone(schedule_id)
         self.assertEqual(self.hass.states.get(limit_id).state, "95")
-        with self.assertRaisesRegex(HomeAssistantError, "not supported.*T03"):
-            await self.hass.services.async_call("leapmotor", "set_charge_limit",
-                {"vin": VIN, "charge_limit_percent": 80}, blocking=True)
-        self.client.get_vehicle_status.assert_not_called()
-        self.client._remote_control_raw.assert_not_called()
+        await self.hass.services.async_call(
+            "leapmotor", "set_charge_limit",
+            {"vin": VIN, "charge_limit_percent": 80}, blocking=True)
+        self.client._remote_control_raw.assert_called_once()
+        self.assertEqual(self.client._remote_control_raw.call_args.kwargs["cmd_id"], "190")
 
     async def test_other_models_keep_controls(self):
         await self.load_entry("B10")

@@ -17,18 +17,27 @@ class ChargingTests(unittest.TestCase):
         self.client.get_charge_schedule = Mock(return_value={})
         self.client._remote_control_raw = Mock(return_value={"code": 0})
 
-    def test_t03_writes_rejected_before_status_or_command(self):
+    def test_t03_uses_the_preserved_plan_path(self):
+        plan = {"isEnable": "1", "percent": 90, "beginTime": "00:00",
+                "endTime": "06:00", "cycles": "1,2,3,4,5"}
+        self.client.get_vehicle_status.return_value = {"data": {"config": {"3": plan}}}
         for model in ("T03", " t03 "):
             self.client._find_vehicle_by_vin.return_value.car_type = model
-            for method, value in ((self.client.set_charge_limit, 80),
-                                  (self.client.set_charging_plan_enabled, True),
-                                  (self.client.set_charging_plan_enabled, False)):
-                with self.subTest(model=model, method=method.__name__, value=value):
-                    with self.assertRaisesRegex(api.LeapmotorApiError, "not supported.*T03"):
-                        method("SYNTHETIC", value)
-        self.client.get_vehicle_status.assert_not_called()
+            self.client.set_charge_limit("SYNTHETIC", 80)
+            self.client.set_charging_plan_enabled("SYNTHETIC", False)
+            payloads = [json.loads(call.kwargs["cmd_content"])
+                        for call in self.client._remote_control_raw.call_args_list]
+            self.assertEqual(payloads, [
+                {"chargeEnable": 1, "chargesoc": 80, "starttime": "00:00",
+                 "endtime": "06:00", "cycles": "1,2,3,4,5",
+                 "circulation": 0, "recharge": 0},
+                {"chargeEnable": 0, "chargesoc": 90, "starttime": "00:00",
+                 "endtime": "06:00", "cycles": "1,2,3,4,5",
+                 "circulation": 0, "recharge": 0},
+            ])
+            self.assertEqual(self.client._remote_control_raw.call_args.kwargs["cmd_id"], "190")
+            self.client._remote_control_raw.reset_mock()
         self.client.get_charge_schedule.assert_not_called()
-        self.client._remote_control_raw.assert_not_called()
 
     def test_complete_plan_preserved_for_supported_models(self):
         plan = {"isEnable": "0", "percent": 95, "beginTime": "00:00",
@@ -68,6 +77,16 @@ class ChargingTests(unittest.TestCase):
         self.client.set_charging_plan_enabled("SYNTHETIC", False)
         payload = json.loads(self.client._remote_control_raw.call_args.kwargs["cmd_content"])
         self.assertEqual((payload["chargeEnable"], payload["chargesoc"], payload["starttime"]), (0, 90, "00:00"))
+
+    def test_t03_never_invents_missing_schedule_fields(self):
+        self.client.get_vehicle_status.return_value = {"data": {
+            "chargesocSetting": 90, "chargeTimeSetting": "00:00"}}
+        for method, value in ((self.client.set_charge_limit, 80),
+                              (self.client.set_charging_plan_enabled, True)):
+            with self.subTest(method=method.__name__):
+                with self.assertRaisesRegex(api.LeapmotorApiError, "incomplete"):
+                    method("SYNTHETIC", value)
+        self.client._remote_control_raw.assert_not_called()
 
 
 class NormalizationTests(unittest.TestCase):
