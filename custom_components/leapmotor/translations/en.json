@@ -656,6 +656,36 @@
         "name": "Passenger seat ventilation"
       }
     },
+    "climate": {
+      "climate": {
+        "name": "Climate",
+        "state_attributes": {
+          "fan_mode": {
+            "state": {
+              "1": "Level 1",
+              "2": "Level 2",
+              "3": "Level 3",
+              "4": "Level 4",
+              "5": "Level 5",
+              "6": "Level 6",
+              "7": "Level 7"
+            }
+          },
+          "swing_mode": {
+            "state": {
+              "face": "Face / all vents",
+              "windshield": "Windshield"
+            }
+          },
+          "preset_mode": {
+            "state": {
+              "fresh_air": "Fresh air",
+              "recirculation": "Recirculation"
+            }
+          }
+        }
+      }
+    },
     "switch": {
       "climate_control": {
         "name": "Climate"
@@ -732,6 +762,10 @@
         "windshield_defrost": {
           "name": "Windshield defrost",
           "description": "Enable front windshield defrost. Default false."
+        },
+        "air_direction": {
+          "name": "Air direction",
+          "description": "Face/front vents or windshield. Mutually exclusive. Default face."
         },
         "vin": {
           "name": "VIN",

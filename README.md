@@ -93,7 +93,7 @@ raw diagnostic sensor defaults.
   the cloud's original day label remains in `daily_detail.source_date`.
 - Vehicle READY/ON3 diagnostic based on signal `1258`.
 - Native Home Assistant entities for sensors, binary sensors, lock, buttons,
-  number, switch, image, and device tracker.
+  climate, number, switch, image, and device tracker.
 - Remote-control services for supported actions such as lock/unlock, charger
   unlock, climate, windows, trunk, sunshade, charge limit, and send destination
   to navigation.
@@ -118,7 +118,11 @@ raw diagnostic sensor defaults.
 - Comfort controls for supported vehicles: steering wheel heating and mirror
   heating as switches, plus driver/passenger seat heating and ventilation as
   `0-3` level controls.
-- Native climate on/off switch on vehicles that expose the climate state.
+- Native climate entity on vehicles that expose the climate state, with power,
+  target temperature (`18-32 °C`), fan level (`1-7`), cool/heat/vent mode,
+  face/windshield air direction, and fresh-air/recirculation preset. The old
+  climate on/off switch is kept for existing installations but disabled by
+  default for newly registered entities.
 - Optional ABRP Generic Telemetry push and EVCC helper sensors.
 - VIN-scoped multi-vehicle support for main-account and shared vehicles,
   including separate vehicle PIN and ABRP settings.
@@ -253,8 +257,10 @@ permissions.
 `windows_open` / `windows_close` accept optional `value` from `0` to `100`.
 `sunshade_open` / `sunshade_close` accept optional `value` from `0` to `10`.
 `set_climate` requires `mode` (`cold`, `hot`, `wind`, or `nohotcold`) and accepts optional
-`temperature` (`18` to `32`), `fan_speed` (`1` to `7`), `recirculate`, and
-`windshield_defrost`.
+`temperature` (`18` to `32`), `fan_speed` (`1` to `7`), `recirculate`,
+`windshield_defrost`, and `air_direction` (`face` or `windshield`). The two air
+directions are mutually exclusive; `air_direction` wins when it is supplied
+together with the legacy `windshield_defrost` flag.
 `set_climate_schedule` replaces all climate pre-conditioning schedules with one
 entry. `start_time` must be in the future in the vehicle/app local time; `days`
 uses the app mapping `0=Sunday` through `6=Saturday` and an empty list means a

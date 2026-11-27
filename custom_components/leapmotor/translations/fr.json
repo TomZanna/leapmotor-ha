@@ -572,6 +572,36 @@
         "name": "Ventilation siege passager"
       }
     },
+    "climate": {
+      "climate": {
+        "name": "Climatisation",
+        "state_attributes": {
+          "fan_mode": {
+            "state": {
+              "1": "Niveau 1",
+              "2": "Niveau 2",
+              "3": "Niveau 3",
+              "4": "Niveau 4",
+              "5": "Niveau 5",
+              "6": "Niveau 6",
+              "7": "Niveau 7"
+            }
+          },
+          "swing_mode": {
+            "state": {
+              "face": "Ventilation frontale",
+              "windshield": "Pare-brise"
+            }
+          },
+          "preset_mode": {
+            "state": {
+              "fresh_air": "Air frais",
+              "recirculation": "Recyclage"
+            }
+          }
+        }
+      }
+    },
     "switch": {
       "climate_control": {
         "name": "Climatisation"
@@ -638,6 +668,10 @@
         "windshield_defrost": {
           "name": "Degivrage pare-brise",
           "description": "Activer le degivrage du pare-brise avant. Defaut false."
+        },
+        "air_direction": {
+          "name": "Direction de l'air",
+          "description": "Ventilation frontale ou pare-brise. Exclusif. Defaut frontal."
         },
         "vin": {
           "name": "VIN",

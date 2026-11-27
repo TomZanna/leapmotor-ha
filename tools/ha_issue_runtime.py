@@ -78,7 +78,17 @@ class IssueRuntimeTests(unittest.IsolatedAsyncioTestCase):
         result = self.api.normalize_vehicle(vehicle, {"data": {
             "signal": {"1204": 75, "1939": 0, **({"1816": 0} if model == "A10" else {})}, "ptcState": 2,
             "chargesocSetting": 95, "chargeTimeSetting": "00:00"}}, None)
-        result["diagnostics"].update(available_energy_kwh=36.13, climate_air_direction=0)
+        result["diagnostics"].update(
+            available_energy_kwh=36.13,
+            climate_air_direction=0,
+            climate_on=True,
+            climate_mode="fast_cool",
+            climate_cooling_heating_mode=1,
+            climate_fan_volume=4,
+            air_recirculation=True,
+            windshield_defrosting=False,
+        )
+        result["status"]["climate_set_temp_left_c"] = 24
         self.client.fetch_data.return_value = {"vehicles": {VIN: result}}
         entry = config_entries.ConfigEntry(
             domain="leapmotor", title="Private Account Title", version=1, minor_version=1,
@@ -138,6 +148,35 @@ class IssueRuntimeTests(unittest.IsolatedAsyncioTestCase):
             {"vin": VIN, "charge_limit_percent": 80}, blocking=True)
         self.client._remote_control_raw.assert_called_once()
         self.assertEqual(self.client._remote_control_raw.call_args.kwargs["cmd_id"], "190")
+
+    async def test_climate_entity_reflects_state_and_air_direction(self):
+        entry = await self.load_entry()
+        registry = entity_registry.async_get(self.hass)
+        climate_id = registry.async_get_entity_id(
+            "climate", "leapmotor", f"{VIN}_climate")
+        self.assertIsNotNone(climate_id)
+        state = self.hass.states.get(climate_id)
+        self.assertEqual(state.state, "cool")
+        self.assertEqual(state.attributes["temperature"], 24)
+        self.assertEqual(state.attributes["fan_mode"], "4")
+        self.assertEqual(state.attributes["swing_mode"], "face")
+        self.assertEqual(state.attributes["preset_mode"], "recirculation")
+
+        coordinator = self.hass.data["leapmotor"][entry.entry_id]
+        coordinator.schedule_remote_followup_refresh = Mock()
+        self.client._remote_control = Mock(return_value={"code": 0})
+        await self.hass.services.async_call(
+            "leapmotor", "set_climate",
+            {"vin": VIN, "mode": "hot", "temperature": 26, "fan_speed": 6,
+             "recirculate": True, "air_direction": "windshield"},
+            blocking=True)
+        self.client._remote_control.assert_called_once()
+        payload = self.client._remote_control.call_args.kwargs["cmd_content"]
+        self.assertEqual(payload["mode"], "hot")
+        self.assertEqual(payload["position"], "wshld")
+        self.assertEqual(payload["wshld"], "1")
+        self.assertEqual(payload["temperature"], "26")
+        self.assertEqual(payload["windlevel"], "6")
 
     async def test_other_models_keep_controls(self):
         await self.load_entry("B10")

@@ -78,6 +78,7 @@ SET_CLIMATE_FIELDS = vol.Schema(
         vol.Optional("fan_speed", default=3): vol.All(vol.Coerce(int), vol.Range(min=1, max=7)),
         vol.Optional("recirculate", default=False): bool,
         vol.Optional("windshield_defrost", default=False): bool,
+        vol.Optional("air_direction"): vol.In(("face", "windshield")),
         vol.Optional("vin"): str,
         vol.Optional("entity_id"): str,
     }
@@ -264,6 +265,7 @@ EXPORT_DIAGNOSTICS_FIELDS = vol.Schema(
 PLATFORMS: list[Platform] = [
     Platform.BINARY_SENSOR,
     Platform.BUTTON,
+    Platform.CLIMATE,
     Platform.DEVICE_TRACKER,
     Platform.IMAGE,
     Platform.LOCK,
@@ -631,6 +633,8 @@ async def _async_register_services(hass: HomeAssistant) -> None:
             "recirculate": call.data["recirculate"],
             "windshield_defrost": call.data["windshield_defrost"],
         }
+        if call.data.get("air_direction") is not None:
+            kwargs["air_direction"] = call.data["air_direction"]
         await async_execute_remote_action(coordinator, target_vin, SET_CLIMATE_ACTION, kwargs)
 
     async def handle_set_climate_schedule(call: ServiceCall) -> None:

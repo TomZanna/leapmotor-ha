@@ -572,6 +572,36 @@
         "name": "Ventilazione sedile passeggero"
       }
     },
+    "climate": {
+      "climate": {
+        "name": "Clima",
+        "state_attributes": {
+          "fan_mode": {
+            "state": {
+              "1": "Livello 1",
+              "2": "Livello 2",
+              "3": "Livello 3",
+              "4": "Livello 4",
+              "5": "Livello 5",
+              "6": "Livello 6",
+              "7": "Livello 7"
+            }
+          },
+          "swing_mode": {
+            "state": {
+              "face": "Bocchette frontali",
+              "windshield": "Parabrezza"
+            }
+          },
+          "preset_mode": {
+            "state": {
+              "fresh_air": "Aria fresca",
+              "recirculation": "Ricircolo"
+            }
+          }
+        }
+      }
+    },
     "switch": {
       "climate_control": {
         "name": "Climatizzazione"
@@ -638,6 +668,10 @@
         "windshield_defrost": {
           "name": "Sbrinamento parabrezza",
           "description": "Attiva sbrinamento parabrezza anteriore. Predefinito false."
+        },
+        "air_direction": {
+          "name": "Direzione aria",
+          "description": "Bocchette frontali o parabrezza. Esclusive. Predefinito frontale."
         },
         "vin": {
           "name": "VIN",

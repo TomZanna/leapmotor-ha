@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- Add a native `climate` entity for vehicles that expose climate state: target
+  temperature (`18-32 °C`), fan levels (`1-7`), cool/heat/vent modes,
+  face/windshield air direction, and fresh-air/recirculation preset.
+- Correct the cmdId 170 outlet payload to use the mutually exclusive
+  `position=all|wshld` and `wshld=0|1` fields. The legacy
+  `windshield_defrost` service flag remains supported; `air_direction` wins
+  when both are supplied.
+- Keep the old climate on/off switch for existing installations, but disable it
+  by default for newly registered entities.
+
 ## 0.8.0b2 - 2026-09-23
 
 Includes the same EU fixes as 0.7.3 while retaining experimental read-only CN support. CN live connectivity, SMS login and session renewal remain unverified for the combined beta.

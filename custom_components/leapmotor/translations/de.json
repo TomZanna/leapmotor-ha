@@ -656,6 +656,36 @@
         "name": "Sitzlüftung Beifahrer"
       }
     },
+    "climate": {
+      "climate": {
+        "name": "Klimaanlage",
+        "state_attributes": {
+          "fan_mode": {
+            "state": {
+              "1": "Stufe 1",
+              "2": "Stufe 2",
+              "3": "Stufe 3",
+              "4": "Stufe 4",
+              "5": "Stufe 5",
+              "6": "Stufe 6",
+              "7": "Stufe 7"
+            }
+          },
+          "swing_mode": {
+            "state": {
+              "face": "Frontausströmer",
+              "windshield": "Windschutzscheibe"
+            }
+          },
+          "preset_mode": {
+            "state": {
+              "fresh_air": "Frischluft",
+              "recirculation": "Umluft"
+            }
+          }
+        }
+      }
+    },
     "switch": {
       "climate_control": {
         "name": "Klima"
@@ -732,6 +762,10 @@
         "windshield_defrost": {
           "name": "Frontscheiben-Defrost",
           "description": "Frontscheiben-Defrost aktivieren. Standard false."
+        },
+        "air_direction": {
+          "name": "Luftrichtung",
+          "description": "Frontausströmer oder Windschutzscheibe. Exklusiv. Standard Front."
         },
         "vin": {
           "name": "FIN",

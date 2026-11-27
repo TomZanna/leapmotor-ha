@@ -393,16 +393,23 @@ class LeapmotorApiClient:
         fan_speed: int = 3,
         recirculate: bool = False,
         windshield_defrost: bool = False,
+        air_direction: str | None = None,
     ) -> dict[str, Any]:
         """Send a parameterised climate command."""
+        if air_direction is not None:
+            if air_direction not in {"face", "windshield"}:
+                raise LeapmotorApiError(
+                    "Climate air direction must be one of: face, windshield."
+                )
+            windshield_defrost = air_direction == "windshield"
         params = _build_climate_payload(
             temperature=temperature,
             mode=mode,
             windlevel=fan_speed,
             circle="in" if recirculate else "out",
             operate="manual",
+            air_direction="windshield" if windshield_defrost else "face",
         )
-        params["wshld"] = "2" if windshield_defrost else "1"
         return self._remote_control(vin=vin, action=REMOTE_CTL_AC_ON, cmd_content=params)
 
     def set_climate_schedule(
@@ -2910,6 +2917,7 @@ def _build_climate_payload(
     windlevel: int | None,
     circle: str | None,
     operate: str,
+    air_direction: str = "face",
 ) -> dict[str, str]:
     """Build the cmd_id=170 climate payload used by the official app."""
     resolved_mode = mode or "nohotcold"
@@ -2923,19 +2931,24 @@ def _build_climate_payload(
         raise LeapmotorApiError("Climate mode must be one of: cold, hot, wind, nohotcold.")
     if resolved_circle not in {"in", "out"}:
         raise LeapmotorApiError("Climate circulation must be one of: in, out.")
+    if air_direction not in {"face", "windshield"}:
+        raise LeapmotorApiError(
+            "Climate air direction must be one of: face, windshield."
+        )
     if resolved_temperature < 18 or resolved_temperature > 32:
         raise LeapmotorApiError("Climate temperature must be between 18 and 32.")
     if resolved_windlevel < 1 or resolved_windlevel > 7:
         raise LeapmotorApiError("Climate fan level must be between 1 and 7.")
 
+    windshield = air_direction == "windshield"
     return {
         "circle": resolved_circle,
         "mode": resolved_mode,
         "operate": operate,
-        "position": "all",
+        "position": "wshld" if windshield else "all",
         "temperature": str(resolved_temperature),
         "windlevel": str(resolved_windlevel),
-        "wshld": "1",
+        "wshld": "1" if windshield else "0",
     }
 
 

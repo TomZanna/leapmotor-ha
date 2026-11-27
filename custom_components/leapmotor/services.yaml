@@ -200,7 +200,7 @@ set_climate:
   fields:
     mode:
       name: Mode
-      description: Climate mode.
+      description: Climate mode (cold, hot, wind, nohotcold).
       required: true
       example: cold
       selector:
@@ -238,10 +238,19 @@ set_climate:
         boolean:
     windshield_defrost:
       name: Windshield defrost
-      description: Enable front windshield defrost. Defaults to false.
+      description: Legacy alias for air_direction=windshield. Defaults to false; air_direction wins when both are set.
       example: false
       selector:
         boolean:
+    air_direction:
+      name: Air direction
+      description: Face/front vents or windshield. The two positions are mutually exclusive. Defaults to face.
+      example: face
+      selector:
+        select:
+          options:
+            - face
+            - windshield
     vin:
       name: VIN
       description: Target VIN. Required when multiple vehicles are configured.

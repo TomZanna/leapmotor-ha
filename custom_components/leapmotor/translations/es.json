@@ -572,6 +572,36 @@
         "name": "Ventilacion asiento pasajero"
       }
     },
+    "climate": {
+      "climate": {
+        "name": "Climatización",
+        "state_attributes": {
+          "fan_mode": {
+            "state": {
+              "1": "Nivel 1",
+              "2": "Nivel 2",
+              "3": "Nivel 3",
+              "4": "Nivel 4",
+              "5": "Nivel 5",
+              "6": "Nivel 6",
+              "7": "Nivel 7"
+            }
+          },
+          "swing_mode": {
+            "state": {
+              "face": "Ventilación frontal",
+              "windshield": "Parabrisas"
+            }
+          },
+          "preset_mode": {
+            "state": {
+              "fresh_air": "Aire fresco",
+              "recirculation": "Recirculación"
+            }
+          }
+        }
+      }
+    },
     "switch": {
       "climate_control": {
         "name": "Climatizacion"
@@ -638,6 +668,10 @@
         "windshield_defrost": {
           "name": "Desempañado parabrisas",
           "description": "Activar desempañado del parabrisas delantero. Predeterminado false."
+        },
+        "air_direction": {
+          "name": "Dirección del aire",
+          "description": "Ventilación frontal o parabrisas. Excluyentes. Predeterminado frontal."
         },
         "vin": {
           "name": "VIN",

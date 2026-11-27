@@ -572,6 +572,36 @@
         "name": "Passagiersstoelventilatie"
       }
     },
+    "climate": {
+      "climate": {
+        "name": "Klimaat",
+        "state_attributes": {
+          "fan_mode": {
+            "state": {
+              "1": "Niveau 1",
+              "2": "Niveau 2",
+              "3": "Niveau 3",
+              "4": "Niveau 4",
+              "5": "Niveau 5",
+              "6": "Niveau 6",
+              "7": "Niveau 7"
+            }
+          },
+          "swing_mode": {
+            "state": {
+              "face": "Voorroosters",
+              "windshield": "Voorruit"
+            }
+          },
+          "preset_mode": {
+            "state": {
+              "fresh_air": "Frisse lucht",
+              "recirculation": "Recirculatie"
+            }
+          }
+        }
+      }
+    },
     "switch": {
       "climate_control": {
         "name": "Klimaatregeling"
@@ -638,6 +668,10 @@
         "windshield_defrost": {
           "name": "Voorruit ontdooien",
           "description": "Voorruitontdooiing inschakelen. Standaard false."
+        },
+        "air_direction": {
+          "name": "Luchtrichting",
+          "description": "Voorroosters of voorruit. Wederzijds exclusief. Standaard voor."
         },
         "vin": {
           "name": "VIN",

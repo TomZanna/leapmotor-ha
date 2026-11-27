@@ -68,6 +68,7 @@ _ENGLISH_ENTITY_SLUGS: dict[tuple[str, str], str] = {
     ("button", "quick_cool"): "quick_cool",
     ("button", "quick_heat"): "quick_heat",
     ("button", "windshield_defrost"): "windshield_defrost",
+    ("climate", "climate"): "climate",
     ("device_tracker", "location"): "location",
     ("image", "vehicle_picture_pkg"): "vehicle_picture",
     ("lock", "vehicle_lock"): "lock",

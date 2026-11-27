@@ -286,6 +286,36 @@
       "driver_seat_ventilation": { "name": "Ventilação do banco do condutor" },
       "passenger_seat_ventilation": { "name": "Ventilação do banco do passageiro" }
     },
+    "climate": {
+      "climate": {
+        "name": "Climatização",
+        "state_attributes": {
+          "fan_mode": {
+            "state": {
+              "1": "Nível 1",
+              "2": "Nível 2",
+              "3": "Nível 3",
+              "4": "Nível 4",
+              "5": "Nível 5",
+              "6": "Nível 6",
+              "7": "Nível 7"
+            }
+          },
+          "swing_mode": {
+            "state": {
+              "face": "Ventilação frontal",
+              "windshield": "Para-brisas"
+            }
+          },
+          "preset_mode": {
+            "state": {
+              "fresh_air": "Ar fresco",
+              "recirculation": "Recirculação"
+            }
+          }
+        }
+      }
+    },
     "switch": {
       "climate_control": { "name": "Climatização" },
       "charging_schedule": { "name": "Programa de carregamento" },
@@ -342,6 +372,10 @@
         "windshield_defrost": {
           "name": "Desembaciar para-brisas",
           "description": "Ativa o desembaciamento do para-brisas dianteiro. Predefinição: desativado."
+        },
+        "air_direction": {
+          "name": "Direção do ar",
+          "description": "Ventilação frontal ou para-brisas. Mutuamente exclusivos. Predefinição: frontal."
         },
         "vin": {
           "name": "VIN",

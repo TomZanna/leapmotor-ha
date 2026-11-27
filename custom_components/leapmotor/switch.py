@@ -108,6 +108,7 @@ async def async_setup_entry(
                 state_keys=("climate_on",),
                 on_action=CLIMATE_ON_ACTION,
                 off_action=CLIMATE_OFF_ACTION,
+                enabled_default=False,
             ))
         if (
             vehicle_feature_supported(vehicle, "steering_wheel_heating")
@@ -355,6 +356,7 @@ class LeapmotorRemoteStateSwitch(
         state_keys: tuple[str, ...],
         on_action: RemoteActionSpec,
         off_action: RemoteActionSpec,
+        enabled_default: bool = True,
     ) -> None:
         super().__init__(coordinator)
         self.vin = vin
@@ -364,6 +366,7 @@ class LeapmotorRemoteStateSwitch(
         self._attr_translation_key = translation_key
         self._attr_icon = icon
         self._attr_unique_id = f"{vin}_{unique_suffix}"
+        self._attr_entity_registry_enabled_default = enabled_default
         vehicle = self.vehicle_data["vehicle"]
         self._attr_suggested_object_id = _suggested_object_id(
             vehicle,
