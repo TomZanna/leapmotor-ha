@@ -26,7 +26,8 @@ from .entity_migration import english_entity_slug
 OPTIONAL_BINARY_SENSOR_PATHS = {
     "is_driving": "status.is_driving",
     "charging_planned_enabled": "charging.charging_planned_enabled",
-    "charging_planned_weekly": "charging.charging_planned_cycles",
+    "charging_planned_weekly": "charging.charging_planned_mode",
+    "charging_plan_complete": "charging.charging_plan_complete",
     "vehicle_ready": "diagnostics.vehicle_ready",
     "remote_session_active": "diagnostics.remote_session_active",
     "vehicle_security_active": "diagnostics.vehicle_security_active",
@@ -110,7 +111,16 @@ BINARY_SENSOR_DESCRIPTIONS: tuple[LeapmotorBinarySensorEntityDescription, ...] =
         key="charging_planned_weekly",
         translation_key="charging_planned_weekly",
         icon="mdi:calendar-week",
-        value_fn=lambda data: (data["charging"].get("charging_planned_cycles") or "") == "1,1,1,1,1,1,1",
+        value_fn=lambda data: (
+            data["charging"].get("charging_planned_mode") == "repeat"
+        ),
+    ),
+    LeapmotorBinarySensorEntityDescription(
+        key="charging_plan_complete",
+        translation_key="charging_plan_complete",
+        icon="mdi:calendar-check",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda data: data["charging"].get("charging_plan_complete"),
     ),
     LeapmotorBinarySensorEntityDescription(
         key="remote_session_active",

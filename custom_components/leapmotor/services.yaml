@@ -806,6 +806,123 @@ set_charge_limit:
       description: Optional Leapmotor entity to resolve the target vehicle.
       selector:
         text:
+set_charging_schedule:
+  name: Set charging schedule
+  description: Update one or more charging-schedule fields while preserving every field that is not supplied. Requires the configured Vehicle PIN.
+  fields:
+    enabled:
+      name: Enabled
+      description: Enable or disable the charging schedule.
+      required: true
+      selector:
+        boolean:
+    soc_limit:
+      name: Charge limit
+      description: Target state of charge in percent. Omit to preserve the current plan value.
+      example: 80
+      selector:
+        number:
+          min: 1
+          max: 100
+          mode: slider
+    start_time:
+      name: Start time
+      description: Schedule start time in HH:MM or HH:MM:SS. Omit to preserve the current value.
+      example: "23:00"
+      selector:
+        text:
+    end_time:
+      name: End time
+      description: Schedule end time in HH:MM or HH:MM:SS. Omit to preserve the current value.
+      example: "07:00"
+      selector:
+        text:
+    mode:
+      name: Mode
+      description: Once for a one-off schedule, repeat for a permanent recurring schedule.
+      selector:
+        select:
+          options:
+            - once
+            - repeat
+    days:
+      name: Days
+      description: Active weekdays using Monday=1 through Sunday=7. Omit to preserve the current cycle mask.
+      example: [1, 2, 3, 4, 5]
+      selector:
+        object:
+    cycles:
+      name: Raw cycles
+      description: Advanced raw cycle mask for diagnostics. Do not combine with days.
+      example: "1,1,1,1,1,0,0"
+      selector:
+        text:
+    recharge:
+      name: Recharge
+      description: Raw recharge flag, 0 or 1. Omit to preserve the current value.
+      selector:
+        number:
+          min: 0
+          max: 1
+          mode: box
+    vin:
+      name: VIN
+      description: Target VIN. Required when multiple vehicles are configured.
+      selector:
+        text:
+    entity_id:
+      name: Entity ID
+      description: Optional Leapmotor entity to resolve the target vehicle.
+      selector:
+        text:
+set_healthy_charging:
+  name: Set healthy charging
+  description: Enable or disable the vehicle healthy-charging mode. Requires the configured Vehicle PIN.
+  fields:
+    enabled:
+      name: Enabled
+      description: Enable or disable healthy charging.
+      required: true
+      selector:
+        boolean:
+    vin:
+      name: VIN
+      description: Target VIN. Required when multiple vehicles are configured.
+      selector:
+        text:
+    entity_id:
+      name: Entity ID
+      description: Optional Leapmotor entity to resolve the target vehicle.
+      selector:
+        text:
+start_charging:
+  name: Start charging
+  description: Start charging the currently connected vehicle. Requires the configured Vehicle PIN.
+  fields:
+    vin:
+      name: VIN
+      description: Target VIN. Required when multiple vehicles are configured.
+      selector:
+        text:
+    entity_id:
+      name: Entity ID
+      description: Optional Leapmotor entity to resolve the target vehicle.
+      selector:
+        text:
+stop_charging:
+  name: Stop charging
+  description: Stop the current charging session. Requires the configured Vehicle PIN.
+  fields:
+    vin:
+      name: VIN
+      description: Target VIN. Required when multiple vehicles are configured.
+      selector:
+        text:
+    entity_id:
+      name: Entity ID
+      description: Optional Leapmotor entity to resolve the target vehicle.
+      selector:
+        text:
 send_destination:
   name: Send destination
   description: Send a navigation destination to the vehicle. Does not require the Vehicle PIN.

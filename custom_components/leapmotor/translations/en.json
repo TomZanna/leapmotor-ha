@@ -223,6 +223,8 @@
       "charging_planned_end": {
         "name": "Charging schedule end"
       },
+      "charging_planned_cycles": {"name": "Charging schedule days (raw)"},
+      "charging_planned_recharge": {"name": "Charging schedule recharge (raw)"},
       "charging_planned_circulation": {
         "name": "Charging schedule recurrence"
       },
@@ -447,6 +449,7 @@
       "is_charging": {
         "name": "Charging"
       },
+      "charging_plan_complete": {"name": "Charging plan complete"},
       "charging_planned_weekly": {
         "name": "Weekly charging schedule"
       },
@@ -686,7 +689,17 @@
         }
       }
     },
+    "time": {
+      "charging_schedule_start_time": {"name": "Charging schedule start"},
+      "charging_schedule_end_time": {"name": "Charging schedule end"}
+    },
+    "select": {
+      "charging_schedule_mode": {"name": "Charging schedule mode", "state": {"once": "Once", "repeat": "Repeat"}},
+      "charging_schedule_days": {"name": "Charging schedule days", "state": {"daily": "Daily", "weekdays": "Weekdays", "weekends": "Weekends"}}
+    },
     "switch": {
+      "charging": {"name": "Charging"},
+      "healthy_charging": {"name": "Healthy charging"},
       "climate_control": {
         "name": "Climate"
       },
@@ -739,6 +752,10 @@
     }
   },
   "services": {
+    "set_charging_schedule": {"name": "Set charging schedule", "description": "Update any charging schedule field while preserving the rest."},
+    "set_healthy_charging": {"name": "Set healthy charging", "description": "Enable or disable healthy charging."},
+    "start_charging": {"name": "Start charging", "description": "Start charging the connected vehicle."},
+    "stop_charging": {"name": "Stop charging", "description": "Stop the current charging session."},
     "set_climate": {
       "name": "Set climate",
       "description": "Send a parameterised climate command to the vehicle. Requires PIN.",

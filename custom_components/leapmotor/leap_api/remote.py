@@ -11,7 +11,11 @@ from ..const import (
     REMOTE_CTL_AC_SWITCH,
     REMOTE_CTL_BATTERY_PREHEAT,
     REMOTE_CTL_BATTERY_PREHEAT_OFF,
+    REMOTE_CTL_CHARGE_START,
+    REMOTE_CTL_CHARGE_STOP,
     REMOTE_CTL_FIND_CAR,
+    REMOTE_CTL_HEALTHY_CHARGING_OFF,
+    REMOTE_CTL_HEALTHY_CHARGING_ON,
     REMOTE_CTL_LOCK,
     REMOTE_CTL_QUICK_COOL,
     REMOTE_CTL_QUICK_HEAT,
@@ -63,6 +67,8 @@ REMOTE_ACTION_SPECS: dict[str, RemoteActionSpec] = {
         cmd_id="192",
         cmd_content='{"operation":"unlock"}',
     ),
+    REMOTE_CTL_CHARGE_START: RemoteActionSpec(cmd_id="193", cmd_content='{"value":"start"}'),
+    REMOTE_CTL_CHARGE_STOP: RemoteActionSpec(cmd_id="193", cmd_content='{"value":"stop"}'),
     REMOTE_CTL_TRUNK: RemoteActionSpec(cmd_id="130", cmd_content='{"value":"true"}'),
     REMOTE_CTL_TRUNK_OPEN: RemoteActionSpec(cmd_id="130", cmd_content='{"value":"true"}'),
     REMOTE_CTL_TRUNK_CLOSE: RemoteActionSpec(cmd_id="130", cmd_content='{"value":"false"}'),
@@ -72,6 +78,12 @@ REMOTE_ACTION_SPECS: dict[str, RemoteActionSpec] = {
     REMOTE_CTL_SUNSHADE_CLOSE: RemoteActionSpec(cmd_id="240", cmd_content='{"value":"0"}'),
     REMOTE_CTL_BATTERY_PREHEAT: RemoteActionSpec(cmd_id="160", cmd_content='{"value":"ptcon"}'),
     REMOTE_CTL_BATTERY_PREHEAT_OFF: RemoteActionSpec(cmd_id="160", cmd_content='{"value":"ptcoff"}'),
+    REMOTE_CTL_HEALTHY_CHARGING_ON: RemoteActionSpec(
+        cmd_id="480", cmd_content='{"value":"1"}'
+    ),
+    REMOTE_CTL_HEALTHY_CHARGING_OFF: RemoteActionSpec(
+        cmd_id="480", cmd_content='{"value":"0"}'
+    ),
     REMOTE_CTL_STEERING_WHEEL_HEAT_ON: RemoteActionSpec(cmd_id="320", cmd_content='{"level":"2"}'),
     REMOTE_CTL_STEERING_WHEEL_HEAT_OFF: RemoteActionSpec(cmd_id="320", cmd_content='{"level":"1"}'),
     REMOTE_CTL_REARVIEW_MIRROR_HEAT_ON: RemoteActionSpec(cmd_id="440", cmd_content='{"value":"2"}'),

@@ -1,0 +1,213 @@
+"""Select entities for Leapmotor charging schedules."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from homeassistant.components.select import SelectEntity
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.update_coordinator import CoordinatorEntity
+
+from .charging_actions import CHARGING_SCHEDULE_ACTION
+from .charging_helpers import CHARGE_MODES, DAY_PRESETS, charging_plan_mode, days_preset
+from .const import DOMAIN
+from .coordinator import LeapmotorDataUpdateCoordinator
+from .entity_helpers import build_vehicle_display_name
+from .entity_migration import english_entity_slug
+from .remote_helpers import async_execute_remote_action
+
+DAY_OPTIONS = tuple(DAY_PRESETS)
+
+
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    async_add_entities: AddEntitiesCallback,
+) -> None:
+    """Set up Leapmotor charging-schedule select entities."""
+    coordinator: LeapmotorDataUpdateCoordinator = hass.data[DOMAIN][entry.entry_id]
+    for vin in coordinator.data.get("vehicles", {}):
+        async_add_entities(
+            [
+                LeapmotorChargingScheduleModeSelect(coordinator, vin),
+                LeapmotorChargingScheduleDaysSelect(coordinator, vin),
+            ],
+            config_subentry_id=coordinator.config_subentry_id_for_vin(vin),
+        )
+
+
+class LeapmotorChargingScheduleModeSelect(
+    CoordinatorEntity[LeapmotorDataUpdateCoordinator],
+    SelectEntity,
+):
+    """One-off or recurring charging schedule mode."""
+
+    _attr_has_entity_name = True
+    _attr_translation_key = "charging_schedule_mode"
+    _attr_icon = "mdi:calendar-sync"
+
+    def __init__(
+        self,
+        coordinator: LeapmotorDataUpdateCoordinator,
+        vin: str,
+    ) -> None:
+        super().__init__(coordinator)
+        self.vin = vin
+        self._attr_unique_id = f"{vin}_charging_schedule_mode"
+        vehicle = self.vehicle_data["vehicle"]
+        self._attr_suggested_object_id = _suggested_object_id(
+            vehicle,
+            english_entity_slug("select", "charging_schedule_mode")
+            or "charging_schedule_mode",
+        )
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, vin)},
+            manufacturer="Leapmotor",
+            model=vehicle.get("car_type"),
+            name=build_vehicle_display_name(vehicle),
+            serial_number=vin,
+        )
+
+    @property
+    def vehicle_data(self) -> dict[str, Any]:
+        """Return current data for this vehicle."""
+        return self.coordinator.data["vehicles"][self.vin]
+
+    @property
+    def available(self) -> bool:
+        """Return entity availability."""
+        return super().available and self.coordinator.operation_password_configured(self.vin)
+
+    @property
+    def options(self) -> list[str]:
+        """Return supported schedule modes."""
+        return list(CHARGE_MODES)
+
+    @property
+    def current_option(self) -> str | None:
+        """Return the current schedule mode."""
+        return charging_plan_mode(self.vehicle_data["charging"])
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Return the raw plan fields for diagnostics."""
+        vehicle = self.vehicle_data["vehicle"]
+        charging = self.vehicle_data["charging"]
+        return {
+            "vin": self.vin,
+            "car_id": vehicle.get("car_id"),
+            "car_type": vehicle.get("car_type"),
+            "is_shared": vehicle.get("is_shared"),
+            "operation_password_configured": self.coordinator.operation_password_configured(
+                self.vin
+            ),
+            "charging_plan_complete": charging.get("charging_plan_complete"),
+            "charging_plan_missing_fields": charging.get("charging_plan_missing_fields"),
+            "circulation_raw": charging.get("charging_planned_circulation"),
+        }
+
+    async def async_select_option(self, option: str) -> None:
+        """Write the selected one-off or recurring mode."""
+        if option not in CHARGE_MODES:
+            raise HomeAssistantError(f"Unsupported charging schedule mode: {option}")
+        await async_execute_remote_action(
+            self.coordinator,
+            self.vin,
+            CHARGING_SCHEDULE_ACTION,
+            {"mode": option},
+        )
+
+
+class LeapmotorChargingScheduleDaysSelect(
+    CoordinatorEntity[LeapmotorDataUpdateCoordinator],
+    SelectEntity,
+):
+    """Preset weekdays for the charging schedule."""
+
+    _attr_has_entity_name = True
+    _attr_translation_key = "charging_schedule_days"
+    _attr_icon = "mdi:calendar-week"
+
+    def __init__(
+        self,
+        coordinator: LeapmotorDataUpdateCoordinator,
+        vin: str,
+    ) -> None:
+        super().__init__(coordinator)
+        self.vin = vin
+        self._attr_unique_id = f"{vin}_charging_schedule_days"
+        vehicle = self.vehicle_data["vehicle"]
+        self._attr_suggested_object_id = _suggested_object_id(
+            vehicle,
+            english_entity_slug("select", "charging_schedule_days")
+            or "charging_schedule_days",
+        )
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, vin)},
+            manufacturer="Leapmotor",
+            model=vehicle.get("car_type"),
+            name=build_vehicle_display_name(vehicle),
+            serial_number=vin,
+        )
+
+    @property
+    def vehicle_data(self) -> dict[str, Any]:
+        """Return current data for this vehicle."""
+        return self.coordinator.data["vehicles"][self.vin]
+
+    @property
+    def available(self) -> bool:
+        """Return entity availability."""
+        return super().available and self.coordinator.operation_password_configured(self.vin)
+
+    @property
+    def options(self) -> list[str]:
+        """Return supported day presets."""
+        return list(DAY_OPTIONS)
+
+    @property
+    def current_option(self) -> str | None:
+        """Return the matching preset, or None for custom days."""
+        return days_preset(self.vehicle_data["charging"])
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Return the raw cycle mask for diagnostics."""
+        vehicle = self.vehicle_data["vehicle"]
+        charging = self.vehicle_data["charging"]
+        return {
+            "vin": self.vin,
+            "car_id": vehicle.get("car_id"),
+            "car_type": vehicle.get("car_type"),
+            "is_shared": vehicle.get("is_shared"),
+            "operation_password_configured": self.coordinator.operation_password_configured(
+                self.vin
+            ),
+            "cycles_raw": charging.get("charging_planned_cycles"),
+            "charging_plan_days": charging.get("charging_planned_days"),
+            "charging_plan_complete": charging.get("charging_plan_complete"),
+            "charging_plan_missing_fields": charging.get("charging_plan_missing_fields"),
+        }
+
+    async def async_select_option(self, option: str) -> None:
+        """Write the selected weekday preset."""
+        days = DAY_PRESETS.get(option)
+        if days is None:
+            raise HomeAssistantError(f"Unsupported charging schedule days: {option}")
+        await async_execute_remote_action(
+            self.coordinator,
+            self.vin,
+            CHARGING_SCHEDULE_ACTION,
+            {"days": list(days)},
+        )
+
+
+def _suggested_object_id(vehicle: dict[str, Any], slug: str) -> str:
+    """Return a stable English suggested object id independent from UI language."""
+    prefix = str(vehicle.get("car_type") or "leapmotor").strip().lower()
+    prefix = "".join(char if char.isalnum() else "_" for char in prefix).strip("_")
+    return f"{prefix or 'leapmotor'}_{slug}"

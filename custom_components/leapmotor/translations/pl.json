@@ -139,6 +139,8 @@
       "charging_planned_end": {
         "name": "Koniec zaplanowanego ładowania"
       },
+      "charging_planned_cycles": {"name": "Dni harmonogramu (raw)"},
+      "charging_planned_recharge": {"name": "Recharge harmonogramu (raw)"},
       "charging_planned_circulation": {
         "name": "Powtarzanie zaplanowanego ładowania"
       },
@@ -366,6 +368,7 @@
       "is_charging": {
         "name": "Ładowanie"
       },
+      "charging_plan_complete": {"name": "Plan ladowania kompletny"},
       "charging_planned_weekly": {
         "name": "Tygodniowy harmonogram ładowania"
       },
@@ -602,7 +605,17 @@
         }
       }
     },
+    "time": {
+      "charging_schedule_start_time": {"name": "Poczatek harmonogramu ladowania"},
+      "charging_schedule_end_time": {"name": "Koniec harmonogramu ladowania"}
+    },
+    "select": {
+      "charging_schedule_mode": {"name": "Tryb harmonogramu ladowania", "state": {"once": "Jednorazowo", "repeat": "Cyklicznie"}},
+      "charging_schedule_days": {"name": "Dni harmonogramu ladowania", "state": {"daily": "Codziennie", "weekdays": "Dni robocze", "weekends": "Weekend"}}
+    },
     "switch": {
+      "charging": {"name": "Ladowanie"},
+      "healthy_charging": {"name": "Zdrowe ladowanie"},
       "climate_control": {
         "name": "Klimatyzacja"
       },
@@ -645,6 +658,10 @@
     }
   },
   "services": {
+    "set_charging_schedule": {"name": "Ustaw harmonogram ladowania", "description": "Update any charging schedule field while preserving the rest."},
+    "set_healthy_charging": {"name": "Ustaw zdrowe ladowanie", "description": "Enable or disable healthy charging."},
+    "start_charging": {"name": "Rozpocznij ladowanie", "description": "Start charging the connected vehicle."},
+    "stop_charging": {"name": "Zatrzymaj ladowanie", "description": "Stop the current charging session."},
     "set_climate": {
       "name": "Ustaw klimatyzacje",
       "description": "Wyslij parametryzowane polecenie klimatyzacji do pojazdu. Wymaga PIN.",

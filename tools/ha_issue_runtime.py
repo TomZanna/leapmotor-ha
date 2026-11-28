@@ -72,12 +72,18 @@ class IssueRuntimeTests(unittest.IsolatedAsyncioTestCase):
     async def asyncTearDown(self):
         await self.hass.async_stop(force=True)
 
-    async def load_entry(self, model="T03"):
+    async def load_entry(self, model="T03", plan=None):
         vehicle = self.api.Vehicle(VIN, "private-car-123456", model, "Private Owner", False)
         self.client._find_vehicle_by_vin.return_value = vehicle
-        result = self.api.normalize_vehicle(vehicle, {"data": {
-            "signal": {"1204": 75, "1939": 0, **({"1816": 0} if model == "A10" else {})}, "ptcState": 2,
-            "chargesocSetting": 95, "chargeTimeSetting": "00:00"}}, None)
+        status_data = {
+            "signal": {"1204": 75, "1939": 0, **({"1816": 0} if model == "A10" else {})},
+            "ptcState": 2,
+            "chargesocSetting": 95,
+            "chargeTimeSetting": "00:00",
+        }
+        if plan is not None:
+            status_data["config"] = {"3": plan}
+        result = self.api.normalize_vehicle(vehicle, {"data": status_data}, None)
         result["diagnostics"].update(
             available_energy_kwh=36.13,
             climate_air_direction=0,
@@ -148,6 +154,78 @@ class IssueRuntimeTests(unittest.IsolatedAsyncioTestCase):
             {"vin": VIN, "charge_limit_percent": 80}, blocking=True)
         self.client._remote_control_raw.assert_called_once()
         self.assertEqual(self.client._remote_control_raw.call_args.kwargs["cmd_id"], "190")
+
+    async def test_charging_controls_exist_and_call_their_commands(self):
+        entry = await self.load_entry()
+        registry = entity_registry.async_get(self.hass)
+        for domain, suffix in (
+            ("switch", "charging"),
+            ("switch", "charging_schedule"),
+            ("switch", "healthy_charging"),
+            ("time", "charging_schedule_start_time"),
+            ("time", "charging_schedule_end_time"),
+            ("select", "charging_schedule_mode"),
+            ("select", "charging_schedule_days"),
+            ("binary_sensor", "charging_plan_complete"),
+        ):
+            with self.subTest(domain=domain, suffix=suffix):
+                self.assertIsNotNone(
+                    registry.async_get_entity_id(domain, "leapmotor", f"{VIN}_{suffix}")
+                )
+
+        coordinator = self.hass.data["leapmotor"][entry.entry_id]
+        coordinator.schedule_remote_followup_refresh = Mock()
+        charging_id = registry.async_get_entity_id("switch", "leapmotor", f"{VIN}_charging")
+        healthy_id = registry.async_get_entity_id("switch", "leapmotor", f"{VIN}_healthy_charging")
+        self.client.start_charging = Mock(return_value={"code": 0})
+        self.client.set_healthy_charging = Mock(return_value={"code": 0})
+        self.client.set_charging_schedule = Mock(return_value={"code": 0})
+        await self.hass.services.async_call(
+            "switch", "turn_on", {"entity_id": charging_id}, blocking=True
+        )
+        self.client.start_charging.assert_called_once_with(VIN)
+        coordinator._last_remote_results.clear()
+        await self.hass.services.async_call(
+            "switch", "turn_on", {"entity_id": healthy_id}, blocking=True
+        )
+        self.client.set_healthy_charging.assert_called_once_with(VIN, enabled=True)
+        coordinator._last_remote_results.clear()
+        await self.hass.services.async_call(
+            "leapmotor", "set_charging_schedule",
+            {"vin": VIN, "enabled": True, "soc_limit": 80, "mode": "once", "days": [1, 2]},
+            blocking=True,
+        )
+        self.client.set_charging_schedule.assert_called_once_with(
+            VIN, enabled=True, soc_limit=80, mode="once", days=[1, 2]
+        )
+
+    async def test_charging_plan_state_reaches_native_entities(self):
+        plan = {
+            "isEnable": 1,
+            "percent": 80,
+            "beginTime": "23:00",
+            "endTime": "07:00",
+            "cycles": "1,1,1,1,1,0,0",
+            "circulation": 1,
+            "recharge": 0,
+        }
+        await self.load_entry("B10", plan=plan)
+
+        registry = entity_registry.async_get(self.hass)
+        expected = {
+            ("time", "charging_schedule_start_time"): "23:00:00",
+            ("time", "charging_schedule_end_time"): "07:00:00",
+            ("select", "charging_schedule_mode"): "repeat",
+            ("select", "charging_schedule_days"): "weekdays",
+            ("binary_sensor", "charging_plan_complete"): "on",
+            ("sensor", "charging_planned_cycles"): "1,1,1,1,1,0,0",
+        }
+        for (domain, suffix), state_value in expected.items():
+            entity_id = registry.async_get_entity_id(
+                domain, "leapmotor", f"{VIN}_{suffix}"
+            )
+            self.assertIsNotNone(entity_id)
+            self.assertEqual(self.hass.states.get(entity_id).state, state_value)
 
     async def test_climate_entity_reflects_state_and_air_direction(self):
         entry = await self.load_entry()

@@ -124,6 +124,8 @@
       "charge_limit_percent": { "name": "Limite de carga" },
       "charging_planned_start": { "name": "Início do carregamento programado" },
       "charging_planned_end": { "name": "Fim do carregamento programado" },
+      "charging_planned_cycles": {"name": "Dias do programa (raw)"},
+      "charging_planned_recharge": {"name": "Recharge do programa (raw)"},
       "charging_planned_circulation": { "name": "Recorrência do carregamento programado" },
       "charging_plan_updated_at": { "name": "Programa de carregamento atualizado" },
       "vehicle_state": { "name": "Estado do veículo" },
@@ -210,6 +212,7 @@
     },
     "binary_sensor": {
       "is_charging": { "name": "A carregar" },
+      "charging_plan_complete": {"name": "Plano de carregamento completo"},
       "charging_planned_weekly": { "name": "Programa de carregamento semanal" },
       "charging_planned_enabled": { "name": "Carregamento programado" },
       "is_plugged_in": { "name": "Cabo de carregamento ligado" },
@@ -316,7 +319,17 @@
         }
       }
     },
+    "time": {
+      "charging_schedule_start_time": {"name": "Inicio do programa de carregamento"},
+      "charging_schedule_end_time": {"name": "Fim do programa de carregamento"}
+    },
+    "select": {
+      "charging_schedule_mode": {"name": "Modo do programa de carregamento", "state": {"once": "Uma vez", "repeat": "Repetir"}},
+      "charging_schedule_days": {"name": "Dias do programa de carregamento", "state": {"daily": "Diario", "weekdays": "Dias uteis", "weekends": "Fim de semana"}}
+    },
     "switch": {
+      "charging": {"name": "Carregamento"},
+      "healthy_charging": {"name": "Carregamento saudavel"},
       "climate_control": { "name": "Climatização" },
       "charging_schedule": { "name": "Programa de carregamento" },
       "battery_preheat": { "name": "Pré-aquecimento da bateria" },
@@ -349,6 +362,10 @@
     }
   },
   "services": {
+    "set_charging_schedule": {"name": "Definir programa de carregamento", "description": "Update any charging schedule field while preserving the rest."},
+    "set_healthy_charging": {"name": "Definir carregamento saudavel", "description": "Enable or disable healthy charging."},
+    "start_charging": {"name": "Iniciar carregamento", "description": "Start charging the connected vehicle."},
+    "stop_charging": {"name": "Parar carregamento", "description": "Stop the current charging session."},
     "set_climate": {
       "name": "Definir climatização",
       "description": "Envia um comando parametrizado de climatização para o veículo. Requer PIN.",

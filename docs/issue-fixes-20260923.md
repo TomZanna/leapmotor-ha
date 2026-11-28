@@ -10,7 +10,10 @@
   is supported by the declared minimum HA version, 2025.3.0.
 - **T03 charge controls (#70/#72):** The charge-limit number and
   charging-schedule switch are created for every model, including T03. The
-  current command 190 path has no verified effect on the reported T03, even
+  native schedule time, one-off/repeat mode, weekday preset, immediate-charge
+  and healthy-charging controls are also created for testing; unsupported
+  cloud commands are reported as Home Assistant errors instead of being hidden.
+  The current command 190 path has no verified effect on the reported T03, even
   while awake, so writes may be ignored by the car. This does not claim that
   every T03 firmware lacks the capability, and the charge-limit readback and
   completeness caveats still apply. Old registry entries can remain unavailable

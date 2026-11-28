@@ -139,6 +139,8 @@
       "charging_planned_end": {
         "name": "Fin de carga programada"
       },
+      "charging_planned_cycles": {"name": "Dias del programa (raw)"},
+      "charging_planned_recharge": {"name": "Recarga del programa (raw)"},
       "charging_planned_circulation": {
         "name": "Repetición de carga programada"
       },
@@ -366,6 +368,7 @@
       "is_charging": {
         "name": "Cargando"
       },
+      "charging_plan_complete": {"name": "Plan de carga completo"},
       "charging_planned_weekly": {
         "name": "Programa de carga semanal"
       },
@@ -602,7 +605,17 @@
         }
       }
     },
+    "time": {
+      "charging_schedule_start_time": {"name": "Inicio del programa de carga"},
+      "charging_schedule_end_time": {"name": "Fin del programa de carga"}
+    },
+    "select": {
+      "charging_schedule_mode": {"name": "Modo del programa de carga", "state": {"once": "Una vez", "repeat": "Recurrente"}},
+      "charging_schedule_days": {"name": "Dias del programa de carga", "state": {"daily": "Diario", "weekdays": "Dias laborables", "weekends": "Fin de semana"}}
+    },
     "switch": {
+      "charging": {"name": "Carga"},
+      "healthy_charging": {"name": "Carga saludable"},
       "climate_control": {
         "name": "Climatizacion"
       },
@@ -645,6 +658,10 @@
     }
   },
   "services": {
+    "set_charging_schedule": {"name": "Establecer programa de carga", "description": "Update any charging schedule field while preserving the rest."},
+    "set_healthy_charging": {"name": "Establecer carga saludable", "description": "Enable or disable healthy charging."},
+    "start_charging": {"name": "Iniciar carga", "description": "Start charging the connected vehicle."},
+    "stop_charging": {"name": "Detener carga", "description": "Stop the current charging session."},
     "set_climate": {
       "name": "Configurar climatizacion",
       "description": "Envia un comando de climatizacion con parametros. Requiere PIN.",

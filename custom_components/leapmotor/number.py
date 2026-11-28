@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from homeassistant.components.number import NumberDeviceClass, NumberEntity
+from homeassistant.components.number import NumberDeviceClass, NumberEntity, NumberMode
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import PERCENTAGE
 from homeassistant.core import HomeAssistant
@@ -107,6 +107,7 @@ class LeapmotorChargeLimitNumber(
     _attr_native_step = 1
     _attr_native_unit_of_measurement = PERCENTAGE
     _attr_device_class = NumberDeviceClass.BATTERY
+    _attr_mode = NumberMode.SLIDER
     _attr_icon = "mdi:battery-sync"
     def __init__(
         self,
@@ -152,8 +153,9 @@ class LeapmotorChargeLimitNumber(
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        """Return useful vehicle metadata."""
+        """Return useful vehicle metadata and charging-plan diagnostics."""
         vehicle = self.vehicle_data["vehicle"]
+        charging = self.vehicle_data["charging"]
         return {
             "vin": self.vin,
             "car_id": vehicle.get("car_id"),
@@ -162,6 +164,14 @@ class LeapmotorChargeLimitNumber(
             "operation_password_configured": self.coordinator.operation_password_configured(
                 self.vin
             ),
+            "charge_limit_source": charging.get("charge_limit_source"),
+            "charge_limit_reliability": charging.get("charge_limit_reliability"),
+            "charging_plan_complete": charging.get("charging_plan_complete"),
+            "charging_plan_missing_fields": charging.get("charging_plan_missing_fields"),
+            "charging_plan_mode": charging.get("charging_planned_mode"),
+            "charging_plan_cycles": charging.get("charging_planned_cycles"),
+            "charging_plan_circulation": charging.get("charging_planned_circulation"),
+            "charging_plan_recharge": charging.get("charging_planned_recharge"),
         }
 
     async def async_set_native_value(self, value: float) -> None:

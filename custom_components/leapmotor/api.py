@@ -36,7 +36,11 @@ from .const import (
     REMOTE_CTL_AC_OFF,
     REMOTE_CTL_BATTERY_PREHEAT,
     REMOTE_CTL_BATTERY_PREHEAT_OFF,
+    REMOTE_CTL_CHARGE_START,
+    REMOTE_CTL_CHARGE_STOP,
     REMOTE_CTL_FIND_CAR,
+    REMOTE_CTL_HEALTHY_CHARGING_OFF,
+    REMOTE_CTL_HEALTHY_CHARGING_ON,
     REMOTE_CTL_LOCK,
     REMOTE_CTL_QUICK_COOL,
     REMOTE_CTL_QUICK_HEAT,
@@ -74,6 +78,16 @@ from .leap_api import (
     build_seat_comfort_payload,
     derive_operate_password,
     derive_session_device_id,
+)
+from .charging_helpers import (
+    apply_charging_plan_changes,
+    build_charging_plan_payload,
+    charging_plan_days,
+    charging_plan_is_complete,
+    charging_plan_missing_fields,
+    charging_plan_mode,
+    merge_charging_plans,
+    normalize_charging_plan,
 )
 from .history_helpers import (
     normalize_weekly_consumption,
@@ -605,22 +619,71 @@ class LeapmotorApiClient:
         """Trigger the verified windshield-defrost profile."""
         return self._remote_control(vin=vin, action=REMOTE_CTL_WINDSHIELD_DEFROST)
 
+    def start_charging(self, vin: str) -> dict[str, Any]:
+        """Start charging the connected vehicle."""
+        return self._remote_control(vin=vin, action=REMOTE_CTL_CHARGE_START)
+
+    def stop_charging(self, vin: str) -> dict[str, Any]:
+        """Stop the current charging session."""
+        return self._remote_control(vin=vin, action=REMOTE_CTL_CHARGE_STOP)
+
+    def set_healthy_charging(self, vin: str, enabled: bool) -> dict[str, Any]:
+        """Enable or disable the vehicle's healthy-charging mode."""
+        return self._remote_control(
+            vin=vin,
+            action=(
+                REMOTE_CTL_HEALTHY_CHARGING_ON
+                if enabled
+                else REMOTE_CTL_HEALTHY_CHARGING_OFF
+            ),
+        )
+
     def set_charge_limit(self, vin: str, charge_limit_percent: int) -> dict[str, Any]:
         """Set the charge limit while preserving the current charging plan values."""
-        return self._set_charging_plan(vin, charge_limit_percent=charge_limit_percent)
+        return self._set_charging_plan(
+            vin,
+            soc_limit=charge_limit_percent,
+            action_label="set_charge_limit",
+        )
 
     def set_charging_plan_enabled(self, vin: str, enabled: bool) -> dict[str, Any]:
         """Enable or disable the charging plan while preserving its values."""
-        return self._set_charging_plan(vin, charge_plan_enabled=enabled)
+        return self._set_charging_plan(
+            vin,
+            enabled=enabled,
+            action_label="set_charging_plan_enabled",
+        )
 
-    def _set_charging_plan(
+    def set_charging_schedule(
         self,
         vin: str,
         *,
-        charge_limit_percent: int | None = None,
-        charge_plan_enabled: bool | None = None,
+        enabled: bool | None = None,
+        soc_limit: int | None = None,
+        start_time: str | None = None,
+        end_time: str | None = None,
+        mode: str | None = None,
+        days: list[int] | None = None,
+        cycles: str | None = None,
+        recharge: int | None = None,
     ) -> dict[str, Any]:
-        """Update the charging plan command payload while preserving existing values."""
+        """Update any charging schedule field while preserving the rest."""
+        return self._set_charging_plan(
+            vin,
+            enabled=enabled,
+            soc_limit=soc_limit,
+            start_time=start_time,
+            end_time=end_time,
+            mode=mode,
+            days=days,
+            cycles=cycles,
+            recharge=recharge,
+            action_label="set_charging_schedule",
+            allow_incomplete_input=True,
+        )
+
+    def _load_charging_plan(self, vin: str) -> tuple[Vehicle, dict[str, Any]]:
+        """Return the vehicle and its best known charging plan."""
         vehicle = self._find_vehicle_by_vin(vin)
         try:
             status_json = self.get_vehicle_status(vehicle)
@@ -632,51 +695,68 @@ class LeapmotorApiClient:
         status_charge_plan = (
             ((status_json.get("data") or {}).get("config") or {}).get("3") or {}
         )
-        charge_plan = _normalize_charge_plan(status_charge_plan)
-        if not _charge_plan_is_complete(charge_plan):
-            charge_plan = _merge_charge_plans(
+        charge_plan = normalize_charging_plan(status_charge_plan)
+        if not charging_plan_is_complete(charge_plan):
+            charge_plan = merge_charging_plans(
                 charge_plan,
-                _normalize_charge_plan(self.get_charge_schedule(vin)),
+                normalize_charging_plan(self.get_charge_schedule(vin)),
             )
+        return vehicle, charge_plan
 
-        if not _charge_plan_is_complete(charge_plan):
+    def _set_charging_plan(
+        self,
+        vin: str,
+        *,
+        action_label: str,
+        enabled: bool | None = None,
+        soc_limit: int | None = None,
+        start_time: str | None = None,
+        end_time: str | None = None,
+        mode: str | None = None,
+        days: list[int] | None = None,
+        cycles: str | None = None,
+        recharge: int | None = None,
+        allow_incomplete_input: bool = False,
+    ) -> dict[str, Any]:
+        """Update the charging plan command payload while preserving existing values."""
+        vehicle, charge_plan = self._load_charging_plan(vin)
+        if not allow_incomplete_input and not charging_plan_is_complete(charge_plan):
+            missing = ", ".join(charging_plan_missing_fields(charge_plan)) or "unknown"
             raise LeapmotorApiError(
-                "Current charging plan is incomplete, cannot safely modify it."
+                "Current charging plan is incomplete "
+                f"({missing}), cannot safely modify it."
             )
+        try:
+            charge_plan = apply_charging_plan_changes(
+                charge_plan,
+                enabled=enabled,
+                soc_limit=soc_limit,
+                start_time=start_time,
+                end_time=end_time,
+                mode=mode,
+                days=days,
+                cycles=cycles,
+                recharge=recharge,
+            )
+        except ValueError as exc:
+            raise LeapmotorApiError(str(exc)) from exc
 
-        start_time = charge_plan.get("beginTime")
-        end_time = charge_plan.get("endTime")
-        cycles = charge_plan.get("cycles")
-        current_charge_limit = _safe_int(charge_plan.get("percent"))
-        if charge_limit_percent is None:
-            charge_limit_percent = current_charge_limit
-        charge_enable = (
-            int(bool(charge_plan_enabled))
-            if charge_plan_enabled is not None
-            else 1 if _safe_int(charge_plan.get("isEnable")) else 0
-        )
+        if not charging_plan_is_complete(charge_plan):
+            missing = ", ".join(charging_plan_missing_fields(charge_plan)) or "unknown"
+            raise LeapmotorApiError(
+                "Current charging plan is incomplete "
+                f"({missing}), cannot safely modify it."
+            )
 
         cmd_content = json.dumps(
-            {
-                "chargeEnable": charge_enable,
-                "chargesoc": int(charge_limit_percent),
-                "circulation": _safe_int(charge_plan.get("circulation")) or 0,
-                "cycles": str(cycles),
-                "endtime": str(end_time),
-                "recharge": _safe_int(charge_plan.get("recharge")) or 0,
-                "starttime": str(start_time),
-            },
+            build_charging_plan_payload(charge_plan),
             separators=(",", ":"),
         )
         return self._remote_control_raw(
             vin=vin,
             cmd_id="190",
             cmd_content=cmd_content,
-            action_label=(
-                "set_charging_plan_enabled"
-                if charge_plan_enabled is not None
-                else "set_charge_limit"
-            ),
+            action_label=action_label,
             vehicle=vehicle,
         )
 
@@ -2043,8 +2123,9 @@ def normalize_vehicle(
     status_data = status_json.get("data") or {}
     signal = _status_data_signal(status_data)
     config = status_data.get("config") or {}
-    charge_plan = config.get("3") or _charge_plan_from_named_status(status_data)
-    charge_plan = charge_plan if isinstance(charge_plan, dict) else {}
+    charge_plan = normalize_charging_plan(
+        config.get("3") or _charge_plan_from_named_status(status_data)
+    )
     t03 = str(vehicle.car_type or "").strip().upper() == "T03"
     paused_connector = (
         t03 and not _vehicle_precludes_charging(signal)
@@ -2191,6 +2272,11 @@ def normalize_vehicle(
             "charging_planned_end": charge_plan.get("endTime"),
             "charging_planned_cycles": charge_plan.get("cycles"),
             "charging_planned_circulation": charge_plan.get("circulation"),
+            "charging_planned_recharge": charge_plan.get("recharge"),
+            "charging_planned_mode": charging_plan_mode(charge_plan),
+            "charging_planned_days": list(charging_plan_days(charge_plan) or []),
+            "charging_plan_complete": charging_plan_is_complete(charge_plan),
+            "charging_plan_missing_fields": charging_plan_missing_fields(charge_plan),
             "charging_plan_updated_at": charge_plan.get("updateTime"),
         },
         "history": {
@@ -2251,7 +2337,15 @@ def normalize_vehicle(
             "status_payload_keys": status_payload_keys,
             "status_signal_count": len(signal),
             "status_has_config": bool(config),
+            "charging_plan_source": "config_3" if config.get("3") else "named_status",
             "charging_plan_start_raw": charge_plan.get("beginTime"),
+            "charging_plan_end_raw": charge_plan.get("endTime"),
+            "charging_plan_cycles_raw": charge_plan.get("cycles"),
+            "charging_plan_circulation_raw": charge_plan.get("circulation"),
+            "charging_plan_recharge_raw": charge_plan.get("recharge"),
+            "charging_plan_complete": charging_plan_is_complete(charge_plan),
+            "charging_plan_missing_fields": charging_plan_missing_fields(charge_plan),
+            "charging_plan_update_raw": charge_plan.get("updateTime"),
             "charge_limit_plan_raw": charge_plan.get("percent"),
             "charge_limit_named_status_raw": status_data.get("chargesocSetting"),
             "battery_soc_named_raw": status_data.get("soc"),
@@ -2434,43 +2528,6 @@ def _support_raw_signals(signal: dict[str, Any]) -> dict[str, Any]:
 def _vehicle_status_car_type_path(car_type: str | None) -> str:
     """Return the backend status path segment for a vehicle model."""
     return vehicle_status_path(car_type)
-
-
-def _normalize_charge_plan(plan: Any) -> dict[str, Any]:
-    """Normalize status and appointment charge-plan key variants."""
-    if not isinstance(plan, dict):
-        return {}
-    return {
-        "isEnable": plan.get("isEnable", plan.get("chargeEnable")),
-        "percent": plan.get("percent", plan.get("chargesoc")),
-        "circulation": plan.get("circulation"),
-        "cycles": plan.get("cycles"),
-        "endTime": plan.get("endTime", plan.get("endtime")),
-        "recharge": plan.get("recharge"),
-        "beginTime": plan.get("beginTime", plan.get("starttime")),
-    }
-
-
-def _charge_plan_is_complete(plan: dict[str, Any]) -> bool:
-    """Return whether a plan contains the fields needed for safe preservation."""
-    return bool(
-        _safe_int(plan.get("isEnable")) in (0, 1)
-        and plan.get("beginTime")
-        and plan.get("endTime")
-        and plan.get("cycles")
-        and _safe_int(plan.get("percent")) is not None
-    )
-
-
-def _merge_charge_plans(
-    primary: dict[str, Any],
-    fallback: dict[str, Any],
-) -> dict[str, Any]:
-    """Fill missing primary charge-plan values from a fallback source."""
-    return {
-        key: value if value not in (None, "") else fallback.get(key)
-        for key, value in primary.items()
-    }
 
 
 def _build_climate_schedule_entry(

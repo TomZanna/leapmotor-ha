@@ -46,9 +46,12 @@ Available data includes:
 - Scheduled charging window and recurrence details
 - Scheduled charging flag as a read-only binary sensor
 - Charging schedule switch for enabling/disabling the existing schedule while
-  preserving start time, end time, recurrence, and charge limit. T03 uses the
-  same command 190 path, which has no verified effect on that model, so writes
-  may be ignored by the car
+  preserving start time, end time, recurrence, and charge limit.
+- Native charging controls for every model, including T03: charge-limit number,
+  immediate charge switch (cmdId 193), healthy-charging switch (cmdId 480),
+  schedule start/end time entities, one-off/repeat mode select, weekday preset
+  select, and raw plan diagnostics. T03 controls are exposed for testing; cloud
+  or vehicle errors are surfaced instead of hiding the control.
 - One-touch vehicle preparation services for immediate and scheduled climate,
   front-seat comfort, steering-wheel heat, mirror heat, and optional navigation
   sync on supported vehicles
@@ -219,6 +222,19 @@ The submitted telemetry includes state of charge, estimated range, charging
 state, odometer, speed fallback `0`, and GPS coordinates when available and not
 marked stale.
 
+## Charging entities
+
+- `number.<vehicle>_charge_limit`: target state of charge
+- `switch.<vehicle>_charging`: start or stop the current charging session
+- `switch.<vehicle>_charging_schedule`: enable or disable the vehicle schedule
+- `switch.<vehicle>_healthy_charging`: healthy-charging mode
+- `time.<vehicle>_charging_schedule_start_time` and
+  `time.<vehicle>_charging_schedule_end_time`: schedule window
+- `select.<vehicle>_charging_schedule_mode`: `once` or `repeat`
+- `select.<vehicle>_charging_schedule_days`: `daily`, `weekdays`, `weekends`
+- `binary_sensor.<vehicle>_charging_plan_complete`: safe-write readiness
+- `sensor.<vehicle>_charging_planned_cycles`: raw cycle mask diagnostic
+
 ## evcc
 
 evcc can consume the Leapmotor data through Home Assistant entities. No
@@ -286,10 +302,42 @@ The charge-limit number uses Home Assistant's automatic control mode. Moving
 the slider sends the value when released. Automations can use `number.set_value`
 or the integration-specific `leapmotor.set_charge_limit` action shown above.
 
-On T03 the charge-limit number and the charging-schedule switch send command
-190, which has no verified effect on that model. Writes may be ignored by the
-car, and the read-only charge limit keeps its `unverified` reliability
-attributes.
+On T03 the charge-limit number, schedule switch, schedule time entities, mode
+select, immediate-charging switch and healthy-charging switch are intentionally
+exposed for testing. Commands 190, 193 and 480 may be ignored or rejected by the
+vehicle; the integration reports the API error instead of hiding the control.
+The read-only charge limit keeps its `unverified` reliability attributes.
+
+Set a one-off schedule:
+
+```yaml
+action: leapmotor.set_charging_schedule
+data:
+  entity_id: switch.c10_charging_schedule
+  enabled: true
+  soc_limit: 80
+  start_time: "23:00"
+  end_time: "07:00"
+  mode: once
+```
+
+Set a recurring schedule:
+
+```yaml
+action: leapmotor.set_charging_schedule
+data:
+  entity_id: switch.c10_charging_schedule
+  enabled: true
+  soc_limit: 90
+  start_time: "22:30"
+  end_time: "06:30"
+  mode: repeat
+  days: [1, 2, 3, 4, 5]
+```
+
+See [charging controls](../../docs/charging-controls.md) for the full entity
+and service reference. There is no verified cloud command for an adjustable AC
+charging-power limit; use the wallbox/EVSE for that.
 
 Disable the charging schedule:
 

@@ -104,6 +104,12 @@ raw diagnostic sensor defaults.
   active charging; that write path still needs a verified capture.
   Read-only T03 charge-limit values can be stale or defaults even while charging;
   their `reliability` attribute is `unverified` and `source` identifies the plan field.
+- Native charging controls for every model, including T03: charge-limit number,
+  immediate charge switch, schedule switch, healthy-charging switch, schedule
+  start/end time entities, one-off/repeat mode select, weekday preset select,
+  and raw plan diagnostics. T03 controls are intentionally exposed for testing;
+  an error from the cloud or vehicle is surfaced instead of hiding the control.
+  See [charging controls](docs/charging-controls.md).
 - T03 wallbox pauses with the observed idle signal combination are reported as
   connected (`plugged_in`, EVCC `B`). Signal 1197 alone cannot identify DC on T03:
   its DC cable entity is unknown when that ambiguous flag is set. Before the
@@ -251,6 +257,9 @@ permissions.
 | `leapmotor.quick_cool` / `leapmotor.quick_heat` | yes | Climate quick profiles |
 | `leapmotor.windshield_defrost` | yes | Windshield defrost |
 | `leapmotor.set_charge_limit` | yes | Set charge limit |
+| `leapmotor.set_charging_schedule` | yes | Set or update the charging schedule |
+| `leapmotor.start_charging` / `stop_charging` | yes | Start or stop the current charging session |
+| `leapmotor.set_healthy_charging` | yes | Enable or disable healthy charging |
 | `leapmotor.send_destination` | no | Send destination to navigation |
 | `leapmotor.export_diagnostics` | no | Write redacted support JSON |
 
@@ -274,6 +283,44 @@ Battery preheating is exposed as a stateful `switch` instead of a one-shot
 service/button, so it can be turned on and off from Home Assistant.
 `set_charge_limit` requires `charge_limit_percent`. `send_destination` requires
 `name`, `latitude`, and `longitude`; `address` is optional.
+
+On T03 the charge-limit number, schedule switch, schedule time entities, mode
+select, immediate-charging switch and healthy-charging switch are intentionally
+exposed for testing. Commands 190, 193 and 480 may be ignored or rejected by the
+vehicle; the integration reports the API error instead of hiding the control.
+The read-only charge limit keeps its `unverified` reliability attributes.
+
+Set a one-off schedule:
+
+```yaml
+action: leapmotor.set_charging_schedule
+data:
+  entity_id: switch.c10_charging_schedule
+  enabled: true
+  soc_limit: 80
+  start_time: "23:00"
+  end_time: "07:00"
+  mode: once
+```
+
+Set a recurring schedule:
+
+```yaml
+action: leapmotor.set_charging_schedule
+data:
+  entity_id: switch.c10_charging_schedule
+  enabled: true
+  soc_limit: 90
+  start_time: "22:30"
+  end_time: "06:30"
+  mode: repeat
+  days: [1, 2, 3, 4, 5]
+```
+
+See [charging controls](docs/charging-controls.md) for the full entity and
+service reference, including cmdId 193 start/stop and cmdId 480 healthy
+charging. There is no verified cloud command for an adjustable AC
+charging-power limit; use the wallbox/EVSE for that.
 
 Disable the charging schedule:
 

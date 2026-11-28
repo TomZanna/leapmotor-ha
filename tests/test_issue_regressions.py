@@ -78,6 +78,63 @@ class ChargingTests(unittest.TestCase):
         payload = json.loads(self.client._remote_control_raw.call_args.kwargs["cmd_content"])
         self.assertEqual((payload["chargeEnable"], payload["chargesoc"], payload["starttime"]), (0, 90, "00:00"))
 
+    def test_set_charging_schedule_once_and_repeat(self):
+        plan = {"isEnable": "1", "percent": 90, "beginTime": "23:00",
+                "endTime": "07:00", "cycles": "1,1,1,1,1,0,0",
+                "circulation": 1, "recharge": 0}
+        self.client.get_vehicle_status.return_value = {"data": {"config": {"3": plan}}}
+        for mode, expected in (("once", 0), ("repeat", 1)):
+            self.client.set_charging_schedule(
+                "SYNTHETIC", enabled=True, soc_limit=80, start_time="22:30",
+                end_time="06:30", mode=mode, days=[1, 2, 3, 4, 5],
+            )
+            payload = json.loads(self.client._remote_control_raw.call_args.kwargs["cmd_content"])
+            self.assertEqual(payload["chargeEnable"], 1)
+            self.assertEqual(payload["chargesoc"], 80)
+            self.assertEqual(payload["circulation"], expected)
+            self.assertEqual(payload["starttime"], "22:30")
+            self.assertEqual(payload["endtime"], "06:30")
+            self.assertEqual(payload["cycles"], "1,1,1,1,1,0,0")
+            self.assertEqual(self.client._remote_control_raw.call_args.kwargs["cmd_id"], "190")
+
+    def test_set_charging_schedule_can_complete_a_partial_plan(self):
+        self.client._find_vehicle_by_vin.return_value.car_type = "B10"
+        self.client.get_vehicle_status.return_value = {"data": {"config": {"3": {"percent": 90}}}}
+        self.client.get_charge_schedule.return_value = {}
+        self.client.set_charging_schedule(
+            "SYNTHETIC",
+            enabled=True,
+            soc_limit=80,
+            start_time="23:00",
+            end_time="07:00",
+            mode="once",
+            cycles="1,1,1,1,1,0,0",
+        )
+        payload = json.loads(self.client._remote_control_raw.call_args.kwargs["cmd_content"])
+        self.assertEqual(
+            payload,
+            {
+                "chargeEnable": 1,
+                "chargesoc": 80,
+                "circulation": 0,
+                "cycles": "1,1,1,1,1,0,0",
+                "endtime": "07:00",
+                "recharge": 0,
+                "starttime": "23:00",
+            },
+        )
+
+    def test_start_stop_and_healthy_charging_commands(self):
+        self.client._remote_control = Mock(return_value={"code": 0})
+        self.client.start_charging("SYNTHETIC")
+        self.client.stop_charging("SYNTHETIC")
+        self.client.set_healthy_charging("SYNTHETIC", True)
+        self.client.set_healthy_charging("SYNTHETIC", False)
+        self.assertEqual(
+            [call.kwargs["action"] for call in self.client._remote_control.call_args_list],
+            ["charge_start", "charge_stop", "healthy_charging_on", "healthy_charging_off"],
+        )
+
     def test_t03_never_invents_missing_schedule_fields(self):
         self.client.get_vehicle_status.return_value = {"data": {
             "chargesocSetting": 90, "chargeTimeSetting": "00:00"}}

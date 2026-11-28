@@ -12,6 +12,12 @@ from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
+from .charging_actions import (
+    CHARGE_START_ACTION,
+    CHARGE_STOP_ACTION,
+    HEALTHY_CHARGING_OFF_ACTION,
+    HEALTHY_CHARGING_ON_ACTION,
+)
 from .const import DOMAIN, REMOTE_CTL_AC_OFF, REMOTE_CTL_AC_ON
 from .coordinator import LeapmotorDataUpdateCoordinator
 from .entity_helpers import build_vehicle_display_name, vehicle_feature_supported
@@ -83,7 +89,6 @@ CLIMATE_OFF_ACTION = RemoteActionSpec(
     service_name=REMOTE_CTL_AC_OFF,
 )
 
-
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: ConfigEntry,
@@ -93,7 +98,9 @@ async def async_setup_entry(
     coordinator: LeapmotorDataUpdateCoordinator = hass.data[DOMAIN][entry.entry_id]
     for vin in coordinator.data.get("vehicles", {}):
         entities: list[SwitchEntity] = [
+            LeapmotorChargingSwitch(coordinator, vin),
             LeapmotorChargingScheduleSwitch(coordinator, vin),
+            LeapmotorHealthyChargingSwitch(coordinator, vin),
             LeapmotorBatteryPreheatSwitch(coordinator, vin),
         ]
         diagnostics = coordinator.data["vehicles"][vin].get("diagnostics", {})
@@ -141,6 +148,172 @@ async def async_setup_entry(
         async_add_entities(
             entities,
             config_subentry_id=coordinator.config_subentry_id_for_vin(vin),
+        )
+
+
+class LeapmotorChargingSwitch(
+    CoordinatorEntity[LeapmotorDataUpdateCoordinator],
+    SwitchEntity,
+):
+    """Start or stop the current charging session."""
+
+    _attr_has_entity_name = True
+    _attr_translation_key = "charging"
+    _attr_icon = "mdi:ev-station"
+
+    def __init__(
+        self,
+        coordinator: LeapmotorDataUpdateCoordinator,
+        vin: str,
+    ) -> None:
+        super().__init__(coordinator)
+        self.vin = vin
+        self._attr_unique_id = f"{vin}_charging"
+        vehicle = self.vehicle_data["vehicle"]
+        self._attr_suggested_object_id = _suggested_object_id(
+            vehicle,
+            english_entity_slug("switch", "charging") or "charging",
+        )
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, vin)},
+            manufacturer="Leapmotor",
+            model=vehicle.get("car_type"),
+            name=build_vehicle_display_name(vehicle),
+            serial_number=vin,
+        )
+
+    @property
+    def vehicle_data(self) -> dict[str, Any]:
+        """Return current data for this vehicle."""
+        return self.coordinator.data["vehicles"][self.vin]
+
+    @property
+    def available(self) -> bool:
+        """Return entity availability."""
+        return super().available and self.coordinator.operation_password_configured(self.vin)
+
+    @property
+    def is_on(self) -> bool | None:
+        """Return whether the vehicle is actively charging."""
+        value = self.vehicle_data["charging"].get("is_charging")
+        return value if isinstance(value, bool) else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Return useful charging metadata."""
+        vehicle = self.vehicle_data["vehicle"]
+        charging = self.vehicle_data["charging"]
+        return {
+            "vin": self.vin,
+            "car_id": vehicle.get("car_id"),
+            "car_type": vehicle.get("car_type"),
+            "is_shared": vehicle.get("is_shared"),
+            "operation_password_configured": self.coordinator.operation_password_configured(
+                self.vin
+            ),
+            "connection_state": charging.get("connection_state"),
+            "is_plugged_in": charging.get("is_plugged_in"),
+            "charge_limit_percent": charging.get("charge_limit_percent"),
+            "charging_power_kw": charging.get("charging_power_kw"),
+            "remaining_charge_minutes": charging.get("remaining_charge_minutes"),
+        }
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        """Start charging now."""
+        await async_execute_remote_action(
+            self.coordinator,
+            self.vin,
+            CHARGE_START_ACTION,
+        )
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        """Stop the current charging session."""
+        await async_execute_remote_action(
+            self.coordinator,
+            self.vin,
+            CHARGE_STOP_ACTION,
+        )
+
+
+class LeapmotorHealthyChargingSwitch(
+    CoordinatorEntity[LeapmotorDataUpdateCoordinator],
+    SwitchEntity,
+):
+    """Healthy charging mode, backed by the vehicle health-charging flag."""
+
+    _attr_has_entity_name = True
+    _attr_translation_key = "healthy_charging"
+    _attr_icon = "mdi:battery-heart-variant"
+
+    def __init__(
+        self,
+        coordinator: LeapmotorDataUpdateCoordinator,
+        vin: str,
+    ) -> None:
+        super().__init__(coordinator)
+        self.vin = vin
+        self._attr_unique_id = f"{vin}_healthy_charging"
+        vehicle = self.vehicle_data["vehicle"]
+        self._attr_suggested_object_id = _suggested_object_id(
+            vehicle,
+            english_entity_slug("switch", "healthy_charging") or "healthy_charging",
+        )
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, vin)},
+            manufacturer="Leapmotor",
+            model=vehicle.get("car_type"),
+            name=build_vehicle_display_name(vehicle),
+            serial_number=vin,
+        )
+
+    @property
+    def vehicle_data(self) -> dict[str, Any]:
+        """Return current data for this vehicle."""
+        return self.coordinator.data["vehicles"][self.vin]
+
+    @property
+    def available(self) -> bool:
+        """Return entity availability."""
+        return super().available and self.coordinator.operation_password_configured(self.vin)
+
+    @property
+    def is_on(self) -> bool | None:
+        """Return whether healthy charging is enabled."""
+        value = self.vehicle_data["diagnostics"].get("healthy_charging_enabled")
+        return value if isinstance(value, bool) else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Return useful healthy-charging metadata."""
+        vehicle = self.vehicle_data["vehicle"]
+        diagnostics = self.vehicle_data["diagnostics"]
+        return {
+            "vin": self.vin,
+            "car_id": vehicle.get("car_id"),
+            "car_type": vehicle.get("car_type"),
+            "is_shared": vehicle.get("is_shared"),
+            "operation_password_configured": self.coordinator.operation_password_configured(
+                self.vin
+            ),
+            "raw_signal_48": diagnostics.get("raw_signal_48"),
+        }
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        """Enable healthy charging."""
+        await async_execute_remote_action(
+            self.coordinator,
+            self.vin,
+            HEALTHY_CHARGING_ON_ACTION,
+            {"enabled": True},
+        )
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        """Disable healthy charging."""
+        await async_execute_remote_action(
+            self.coordinator,
+            self.vin,
+            HEALTHY_CHARGING_OFF_ACTION,
+            {"enabled": False},
         )
 
 
@@ -210,6 +383,12 @@ class LeapmotorChargingScheduleSwitch(
             "charging_schedule_start": charging.get("charging_planned_start"),
             "charging_schedule_end": charging.get("charging_planned_end"),
             "charging_schedule_cycles": charging.get("charging_planned_cycles"),
+            "charging_schedule_mode": charging.get("charging_planned_mode"),
+            "charging_schedule_days": charging.get("charging_planned_days"),
+            "charging_schedule_circulation": charging.get("charging_planned_circulation"),
+            "charging_schedule_recharge": charging.get("charging_planned_recharge"),
+            "charging_plan_complete": charging.get("charging_plan_complete"),
+            "charging_plan_missing_fields": charging.get("charging_plan_missing_fields"),
         }
 
     async def async_turn_on(self, **kwargs: Any) -> None:

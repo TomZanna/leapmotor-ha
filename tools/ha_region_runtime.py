@@ -44,6 +44,8 @@ class RegionTests(unittest.IsolatedAsyncioTestCase):
         services = dict(self.hass.services.async_services()['leapmotor'])
         extras = {
             'set_charge_limit': {'charge_limit_percent': 80},
+            'set_charging_schedule': {'enabled': True},
+            'set_healthy_charging': {'enabled': True},
             'set_climate': {'mode': 'cold'},
             'set_climate_schedule': {'start_time': '08:00'},
             'set_prepare_car_schedule': {'start_time': '08:00'},

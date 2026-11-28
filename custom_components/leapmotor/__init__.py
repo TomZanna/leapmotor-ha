@@ -19,6 +19,14 @@ import voluptuous as vol
 
 from .api import LeapmotorApiClient
 from .button import BUTTON_SPECS
+from .charging_actions import (
+    CHARGE_START_ACTION,
+    CHARGE_STOP_ACTION,
+    CHARGING_SCHEDULE_ACTION,
+    HEALTHY_CHARGING_OFF_ACTION,
+    HEALTHY_CHARGING_ON_ACTION,
+)
+from .charging_helpers import validate_schedule_time
 from .const import (
     CONF_ACCOUNT_P12_PASSWORD,
     CONF_ABRP_ENABLED,
@@ -103,6 +111,38 @@ def _schedule_days(value: object) -> list[int]:
             raise vol.Invalid("days must contain integers from 0 to 6") from exc
         if not 0 <= day <= 6:
             raise vol.Invalid("days must contain integers from 0 to 6")
+        if day not in days:
+            days.append(day)
+    return days
+
+
+def _charging_time(value: object) -> str:
+    """Validate and normalize a charging schedule time."""
+    try:
+        return validate_schedule_time(value)
+    except ValueError as exc:
+        raise vol.Invalid(str(exc)) from exc
+
+
+def _charging_days(value: object) -> list[int]:
+    """Validate charging weekdays using Monday=1 through Sunday=7."""
+    if value in (None, ""):
+        return []
+    if isinstance(value, str):
+        raw_values = [part.strip() for part in value.split(",") if part.strip()]
+    elif isinstance(value, (list, tuple, set)):
+        raw_values = list(value)
+    else:
+        raise vol.Invalid("days must be a list or comma-separated string")
+
+    days: list[int] = []
+    for raw_value in raw_values:
+        try:
+            day = int(raw_value)
+        except (TypeError, ValueError) as exc:
+            raise vol.Invalid("days must contain integers from 1 to 7") from exc
+        if not 1 <= day <= 7:
+            raise vol.Invalid("days must contain integers from 1 to 7")
         if day not in days:
             days.append(day)
     return days
@@ -245,6 +285,29 @@ SET_CHARGE_LIMIT_FIELDS = vol.Schema(
     }
 )
 
+SET_CHARGING_SCHEDULE_FIELDS = vol.Schema(
+    {
+        vol.Required("enabled"): bool,
+        vol.Optional("soc_limit"): vol.All(vol.Coerce(int), vol.Range(min=1, max=100)),
+        vol.Optional("start_time"): _charging_time,
+        vol.Optional("end_time"): _charging_time,
+        vol.Optional("mode"): vol.In(("once", "repeat")),
+        vol.Optional("days"): _charging_days,
+        vol.Optional("cycles"): vol.All(str, vol.Length(min=1, max=64)),
+        vol.Optional("recharge"): vol.All(vol.Coerce(int), vol.Range(min=0, max=1)),
+        vol.Optional("vin"): str,
+        vol.Optional("entity_id"): str,
+    }
+)
+
+SET_HEALTHY_CHARGING_FIELDS = vol.Schema(
+    {
+        vol.Required("enabled"): bool,
+        vol.Optional("vin"): str,
+        vol.Optional("entity_id"): str,
+    }
+)
+
 SEND_DESTINATION_FIELDS = vol.Schema(
     {
         vol.Required("name"): vol.All(str, vol.Length(min=1)),
@@ -270,8 +333,10 @@ PLATFORMS: list[Platform] = [
     Platform.IMAGE,
     Platform.LOCK,
     Platform.NUMBER,
+    Platform.SELECT,
     Platform.SENSOR,
     Platform.SWITCH,
+    Platform.TIME,
 ]
 
 
@@ -447,6 +512,8 @@ async def _async_register_services(hass: HomeAssistant) -> None:
     specs = {spec.service_name: spec for spec in BUTTON_SPECS}
     specs["lock"] = LOCK_ACTION
     specs["unlock"] = UNLOCK_ACTION
+    specs["start_charging"] = CHARGE_START_ACTION
+    specs["stop_charging"] = CHARGE_STOP_ACTION
     specs["cancel_climate_schedule"] = CANCEL_CLIMATE_SCHEDULE_ACTION
     specs["cancel_prepare_car_schedule"] = CANCEL_PREPARE_CAR_SCHEDULE_ACTION
 
@@ -597,6 +664,95 @@ async def _async_register_services(hass: HomeAssistant) -> None:
         )
         await coordinator.async_request_refresh()
         coordinator.schedule_remote_followup_refresh(target_vin)
+
+    async def handle_set_charging_schedule(call: ServiceCall) -> None:
+        domain_data = hass.data.get(DOMAIN) or {}
+        if not domain_data:
+            raise HomeAssistantError("No Leapmotor config entry is loaded.")
+
+        coordinator = None
+        target_vin = call.data.get("vin")
+        entity_id = call.data.get("entity_id")
+        if entity_id:
+            state = hass.states.get(entity_id)
+            if state:
+                target_vin = state.attributes.get("vin") or target_vin
+        for candidate in domain_data.values():
+            if target_vin and target_vin not in (candidate.data.get("vehicles") or {}):
+                continue
+            try:
+                resolved_vin = resolve_target_vin(candidate, target_vin)
+            except Exception:
+                continue
+            coordinator = candidate
+            target_vin = resolved_vin
+            break
+
+        if coordinator is None or not target_vin:
+            raise HomeAssistantError(
+                "No matching Leapmotor vehicle found. Specify a VIN if multiple vehicles are configured."
+            )
+
+        kwargs = {
+            key: call.data[key]
+            for key in (
+                "enabled",
+                "soc_limit",
+                "start_time",
+                "end_time",
+                "mode",
+                "days",
+                "cycles",
+                "recharge",
+            )
+            if key in call.data
+        }
+        await async_execute_remote_action(
+            coordinator,
+            target_vin,
+            CHARGING_SCHEDULE_ACTION,
+            kwargs,
+        )
+
+    async def handle_set_healthy_charging(call: ServiceCall) -> None:
+        domain_data = hass.data.get(DOMAIN) or {}
+        if not domain_data:
+            raise HomeAssistantError("No Leapmotor config entry is loaded.")
+
+        coordinator = None
+        target_vin = call.data.get("vin")
+        entity_id = call.data.get("entity_id")
+        if entity_id:
+            state = hass.states.get(entity_id)
+            if state:
+                target_vin = state.attributes.get("vin") or target_vin
+        for candidate in domain_data.values():
+            if target_vin and target_vin not in (candidate.data.get("vehicles") or {}):
+                continue
+            try:
+                resolved_vin = resolve_target_vin(candidate, target_vin)
+            except Exception:
+                continue
+            coordinator = candidate
+            target_vin = resolved_vin
+            break
+
+        if coordinator is None or not target_vin:
+            raise HomeAssistantError(
+                "No matching Leapmotor vehicle found. Specify a VIN if multiple vehicles are configured."
+            )
+
+        action = (
+            HEALTHY_CHARGING_ON_ACTION
+            if call.data["enabled"]
+            else HEALTHY_CHARGING_OFF_ACTION
+        )
+        await async_execute_remote_action(
+            coordinator,
+            target_vin,
+            action,
+            {"enabled": bool(call.data["enabled"])},
+        )
 
     async def handle_set_climate(call: ServiceCall) -> None:
         domain_data = hass.data.get(DOMAIN) or {}
@@ -810,7 +966,13 @@ async def _async_register_services(hass: HomeAssistant) -> None:
 
         return _handler
 
-    for service_name in ("lock", "unlock", *(spec.service_name for spec in BUTTON_SPECS)):
+    for service_name in (
+        "lock",
+        "unlock",
+        "start_charging",
+        "stop_charging",
+        *(spec.service_name for spec in BUTTON_SPECS),
+    ):
         _register_eu_service(
             DOMAIN,
             service_name,
@@ -869,6 +1031,20 @@ async def _async_register_services(hass: HomeAssistant) -> None:
     _LOGGER.debug("Registered Leapmotor service %s.%s", DOMAIN, "set_charge_limit")
     _register_eu_service(
         DOMAIN,
+        "set_charging_schedule",
+        handle_set_charging_schedule,
+        schema=SET_CHARGING_SCHEDULE_FIELDS,
+    )
+    _LOGGER.debug("Registered Leapmotor service %s.%s", DOMAIN, "set_charging_schedule")
+    _register_eu_service(
+        DOMAIN,
+        "set_healthy_charging",
+        handle_set_healthy_charging,
+        schema=SET_HEALTHY_CHARGING_FIELDS,
+    )
+    _LOGGER.debug("Registered Leapmotor service %s.%s", DOMAIN, "set_healthy_charging")
+    _register_eu_service(
+        DOMAIN,
         "send_destination",
         handle_send_destination,
         schema=SEND_DESTINATION_FIELDS,
@@ -885,7 +1061,13 @@ async def _async_register_services(hass: HomeAssistant) -> None:
 
 def _async_unregister_services(hass: HomeAssistant) -> None:
     """Remove Leapmotor domain services when the last entry unloads."""
-    for service_name in ("lock", "unlock", *(spec.service_name for spec in BUTTON_SPECS)):
+    for service_name in (
+        "lock",
+        "unlock",
+        "start_charging",
+        "stop_charging",
+        *(spec.service_name for spec in BUTTON_SPECS),
+    ):
         if hass.services.has_service(DOMAIN, service_name):
             hass.services.async_remove(DOMAIN, service_name)
     if hass.services.has_service(DOMAIN, "set_climate"):
@@ -902,6 +1084,10 @@ def _async_unregister_services(hass: HomeAssistant) -> None:
         hass.services.async_remove(DOMAIN, "cancel_prepare_car_schedule")
     if hass.services.has_service(DOMAIN, "set_charge_limit"):
         hass.services.async_remove(DOMAIN, "set_charge_limit")
+    if hass.services.has_service(DOMAIN, "set_charging_schedule"):
+        hass.services.async_remove(DOMAIN, "set_charging_schedule")
+    if hass.services.has_service(DOMAIN, "set_healthy_charging"):
+        hass.services.async_remove(DOMAIN, "set_healthy_charging")
     if hass.services.has_service(DOMAIN, "send_destination"):
         hass.services.async_remove(DOMAIN, "send_destination")
     if hass.services.has_service(DOMAIN, "export_diagnostics"):
