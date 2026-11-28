@@ -149,6 +149,8 @@ class ClimateRequestTests(unittest.TestCase):
                 "recirculate": False,
                 "windshield_defrost": False,
                 "air_direction": "face",
+                "air_position": "face",
+                "air_position_code": 0,
             },
         )
 
@@ -168,8 +170,27 @@ class ClimateRequestTests(unittest.TestCase):
                 "recirculate": True,
                 "windshield_defrost": True,
                 "air_direction": "windshield",
+                "air_position": "windshield",
+                "air_position_code": 4,
             },
         )
+
+    def test_air_position_codes_round_trip(self) -> None:
+        expected = {
+            "face": 0,
+            "face_feet": 1,
+            "feet": 2,
+            "windshield_feet": 3,
+            "windshield": 4,
+        }
+        for name, code in expected.items():
+            with self.subTest(name=name):
+                self.assertEqual(climate.air_position_code(name), code)
+                self.assertEqual(climate.air_position_code(str(code)), code)
+                self.assertEqual(climate.air_position_name(code), name)
+                self.assertEqual(climate.swing_mode_from_air_direction(code), name)
+        self.assertIsNone(climate.air_position_code(5))
+        self.assertIsNone(climate.air_position_name("unsupported"))
 
     def test_vent_mode_uses_nohotcold(self) -> None:
         request = climate.build_climate_request(

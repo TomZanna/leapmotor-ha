@@ -1,5 +1,11 @@
 ## Fixes and remaining investigations — 0.7.3 / 0.8.0b2
 
+> The T03 charge-control limitations in this document were superseded by
+> 0.8.0b8: the plan is now read from cmdId 190, missing unchanged fields no
+> longer block writes, the T03 keeps only the switch/departure-time controls,
+> and the charge limit is written during an active charging session. See
+> [charging controls](charging-controls.md).
+
 - **Diagnostics (#69):** Both the HA diagnostics download and
   `leapmotor.export_diagnostics` mask nested VINs, account/vehicle titles,
   nicknames and remote-control session IDs. Raw history and API metadata pass

@@ -5,11 +5,21 @@ from __future__ import annotations
 import logging
 
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 
 from .const import DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
+
+# Entities the T03 app/cloud contract does not expose. They were created by
+# earlier releases and would otherwise remain as unavailable registry entries.
+_T03_OBSOLETE_SUFFIXES = (
+    "_charging_schedule_end_time",
+    "_charging_schedule_mode",
+    "_charging_schedule_days",
+    "_charging_planned_weekly",
+)
 
 
 _ENGLISH_ENTITY_SLUGS: dict[tuple[str, str], str] = {
@@ -150,10 +160,13 @@ _ENGLISH_ENTITY_SLUGS: dict[tuple[str, str], str] = {
     ("sensor", "last_message_time"): "last_message_time",
     ("time", "charging_schedule_start_time"): "charging_schedule_start_time",
     ("time", "charging_schedule_end_time"): "charging_schedule_end_time",
+    ("time", "climate_schedule_start_time"): "climate_schedule_start_time",
     ("select", "charging_schedule_mode"): "charging_schedule_mode",
     ("select", "charging_schedule_days"): "charging_schedule_days",
+    ("select", "climate_schedule_days"): "climate_schedule_days",
     ("switch", "charging"): "charging",
     ("switch", "charging_schedule"): "charging_schedule",
+    ("switch", "climate_schedule"): "climate_schedule",
     ("switch", "healthy_charging"): "healthy_charging",
     ("switch", "battery_preheat"): "battery_preheat",
     ("switch", "steering_wheel_heat"): "steering_wheel_heating",
@@ -170,22 +183,30 @@ def english_entity_slug(domain: str, suffix: str) -> str | None:
 async def async_remove_obsolete_entities(
     hass: HomeAssistant,
 ) -> None:
-    """Remove registry entries superseded by corrected entities."""
+    """Remove registry entries superseded by corrected entities or T03 capabilities."""
     registry = er.async_get(hass)
+    devices = dr.async_get(hass)
     for entry in list(registry.entities.values()):
-        if (
-            entry.platform == DOMAIN
-            and isinstance(entry.unique_id, str)
-            and (
-                (
-                    entry.entity_id.startswith("button.")
-                    and entry.unique_id.endswith(("_ac_off", "_ac_switch"))
-                )
-                or (
-                    entry.entity_id.startswith("sensor.")
-                    and entry.unique_id.endswith("_parking_camera_state")
-                )
+        if entry.platform != DOMAIN or not isinstance(entry.unique_id, str):
+            continue
+        obsolete = (
+            (
+                entry.entity_id.startswith("button.")
+                and entry.unique_id.endswith(("_ac_off", "_ac_switch"))
             )
-        ):
+            or (
+                entry.entity_id.startswith("sensor.")
+                and entry.unique_id.endswith("_parking_camera_state")
+            )
+        )
+        if not obsolete and entry.device_id:
+            device = devices.async_get(entry.device_id)
+            if (
+                device is not None
+                and str(device.model or "").strip().upper() == "T03"
+                and entry.unique_id.endswith(_T03_OBSOLETE_SUFFIXES)
+            ):
+                obsolete = True
+        if obsolete:
             registry.async_remove(entry.entity_id)
             _LOGGER.info("Removed obsolete Leapmotor entity %s", entry.entity_id)

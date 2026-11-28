@@ -145,6 +145,9 @@ async def async_get_config_entry_diagnostics(
             ),
             "language": getattr(client, "language", None),
             "last_api_results": _redact(getattr(client, "last_api_results", {})),
+            "last_charging_plan_write": _redact(
+                getattr(client, "last_charging_plan_write", {})
+            ),
             "integration_status": integration_status,
         },
         "vehicles": vehicles,

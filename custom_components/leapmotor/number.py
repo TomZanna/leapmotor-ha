@@ -18,6 +18,7 @@ from .const import DOMAIN
 from .coordinator import LeapmotorDataUpdateCoordinator
 from .entity_helpers import build_vehicle_display_name, vehicle_feature_supported
 from .entity_migration import english_entity_slug
+from .model_helpers import is_t03
 from .remote_helpers import format_remote_error
 
 
@@ -156,6 +157,9 @@ class LeapmotorChargeLimitNumber(
         """Return useful vehicle metadata and charging-plan diagnostics."""
         vehicle = self.vehicle_data["vehicle"]
         charging = self.vehicle_data["charging"]
+        last_write = getattr(self.coordinator.client, "last_charging_plan_write", {}) or {}
+        t03 = is_t03(vehicle.get("car_type"))
+        writable = not t03 or charging.get("is_charging") is True
         return {
             "vin": self.vin,
             "car_id": vehicle.get("car_id"),
@@ -166,12 +170,26 @@ class LeapmotorChargeLimitNumber(
             ),
             "charge_limit_source": charging.get("charge_limit_source"),
             "charge_limit_reliability": charging.get("charge_limit_reliability"),
+            "charge_limit_writable": writable,
+            "charge_limit_write_blocked_reason": (
+                None
+                if writable
+                else "t03_requires_active_charging_session"
+            ),
+            "charge_limit_write_requested": charging.get("charge_limit_write_requested"),
+            "charge_limit_write_readback": charging.get("charge_limit_write_readback"),
+            "charge_limit_write_confirmed": charging.get("charge_limit_write_confirmed"),
             "charging_plan_complete": charging.get("charging_plan_complete"),
             "charging_plan_missing_fields": charging.get("charging_plan_missing_fields"),
+            "charging_plan_source": charging.get("charging_plan_source"),
+            "charging_plan_defaulted_fields": last_write.get("defaulted_fields"),
             "charging_plan_mode": charging.get("charging_planned_mode"),
             "charging_plan_cycles": charging.get("charging_planned_cycles"),
             "charging_plan_circulation": charging.get("charging_planned_circulation"),
             "charging_plan_recharge": charging.get("charging_planned_recharge"),
+            "charging_schedule_capabilities": charging.get(
+                "charging_schedule_capabilities"
+            ),
         }
 
     async def async_set_native_value(self, value: float) -> None:
@@ -183,6 +201,14 @@ class LeapmotorChargeLimitNumber(
             )
 
         charge_limit_percent = int(round(value))
+        vehicle = self.vehicle_data["vehicle"]
+        if is_t03(vehicle.get("car_type")) and self.vehicle_data["charging"].get(
+            "is_charging"
+        ) is not True:
+            raise HomeAssistantError(
+                "On T03 the charge limit is writable only during an active "
+                "charging session. Start charging and retry."
+            )
         try:
             result = await self.hass.async_add_executor_job(
                 self.coordinator.client.set_charge_limit,
@@ -205,6 +231,7 @@ class LeapmotorChargeLimitNumber(
             success=True,
             result=result,
         )
+        self.coordinator.set_charge_limit_request(self.vin, charge_limit_percent)
         await self.coordinator.async_request_refresh()
         self.coordinator.schedule_remote_followup_refresh(self.vin)
 

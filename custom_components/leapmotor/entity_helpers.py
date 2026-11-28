@@ -14,6 +14,11 @@ _MODEL_UNSUPPORTED_FEATURES: dict[str, frozenset[str]] = {
             "passenger_seat_ventilation",
             "steering_wheel_heating",
             "steering_wheel_heating_remaining_minutes",
+            # The T03 app only has an on/off switch and a departure time.
+            "charging_schedule_end_time",
+            "charging_schedule_mode",
+            "charging_schedule_days",
+            "charging_planned_weekly",
         }
     ),
 }

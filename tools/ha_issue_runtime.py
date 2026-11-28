@@ -72,7 +72,8 @@ class IssueRuntimeTests(unittest.IsolatedAsyncioTestCase):
     async def asyncTearDown(self):
         await self.hass.async_stop(force=True)
 
-    async def load_entry(self, model="T03", plan=None):
+    async def load_entry(self, model="T03", plan=None, charge_plan=None,
+                         climate_schedule=None):
         vehicle = self.api.Vehicle(VIN, "private-car-123456", model, "Private Owner", False)
         self.client._find_vehicle_by_vin.return_value = vehicle
         status_data = {
@@ -83,7 +84,13 @@ class IssueRuntimeTests(unittest.IsolatedAsyncioTestCase):
         }
         if plan is not None:
             status_data["config"] = {"3": plan}
-        result = self.api.normalize_vehicle(vehicle, {"data": status_data}, None)
+        result = self.api.normalize_vehicle(
+            vehicle,
+            {"data": status_data},
+            None,
+            charge_plan_json=charge_plan,
+            climate_schedule_json=climate_schedule,
+        )
         result["diagnostics"].update(
             available_energy_kwh=36.13,
             climate_air_direction=0,
@@ -135,9 +142,13 @@ class IssueRuntimeTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_t03_charge_controls_available_through_services(self):
         entry = await self.load_entry()
-        self.client.get_vehicle_status.return_value = {"data": {"config": {"3": {
-            "isEnable": 1, "percent": 95, "beginTime": "00:00", "endTime": "06:00",
-            "cycles": "1,2,3,4,5,6,7"}}}}
+        self.client.get_vehicle_status.return_value = {"data": {
+            "config": {"3": {
+                "isEnable": 1, "percent": 95, "beginTime": "00:00",
+                "endTime": "06:00", "cycles": "1,2,3,4,5,6,7"}},
+            "signal": {"1149": 2},
+        }}
+        self.client.get_charge_schedule = Mock(return_value={})
         self.client._remote_control_raw.reset_mock()
         coordinator = self.hass.data["leapmotor"][entry.entry_id]
         coordinator.schedule_remote_followup_refresh = Mock()
@@ -163,13 +174,20 @@ class IssueRuntimeTests(unittest.IsolatedAsyncioTestCase):
             ("switch", "charging_schedule"),
             ("switch", "healthy_charging"),
             ("time", "charging_schedule_start_time"),
-            ("time", "charging_schedule_end_time"),
-            ("select", "charging_schedule_mode"),
-            ("select", "charging_schedule_days"),
             ("binary_sensor", "charging_plan_complete"),
         ):
             with self.subTest(domain=domain, suffix=suffix):
                 self.assertIsNotNone(
+                    registry.async_get_entity_id(domain, "leapmotor", f"{VIN}_{suffix}")
+                )
+        for domain, suffix in (
+            ("time", "charging_schedule_end_time"),
+            ("select", "charging_schedule_mode"),
+            ("select", "charging_schedule_days"),
+            ("binary_sensor", "charging_planned_weekly"),
+        ):
+            with self.subTest(domain=domain, suffix=suffix):
+                self.assertIsNone(
                     registry.async_get_entity_id(domain, "leapmotor", f"{VIN}_{suffix}")
                 )
 
@@ -192,11 +210,11 @@ class IssueRuntimeTests(unittest.IsolatedAsyncioTestCase):
         coordinator._last_remote_results.clear()
         await self.hass.services.async_call(
             "leapmotor", "set_charging_schedule",
-            {"vin": VIN, "enabled": True, "soc_limit": 80, "mode": "once", "days": [1, 2]},
+            {"vin": VIN, "start_time": "07:30"},
             blocking=True,
         )
         self.client.set_charging_schedule.assert_called_once_with(
-            VIN, enabled=True, soc_limit=80, mode="once", days=[1, 2]
+            VIN, start_time="07:30"
         )
 
     async def test_charging_plan_state_reaches_native_entities(self):
@@ -227,6 +245,70 @@ class IssueRuntimeTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsNotNone(entity_id)
             self.assertEqual(self.hass.states.get(entity_id).state, state_value)
 
+    async def test_t03_climate_schedule_entities_from_appointment(self):
+        entry = await self.load_entry(
+            climate_schedule=[
+                {
+                    "set_id": "abc",
+                    "on": "1",
+                    "start_time": "2026-12-01 07:30:00",
+                    "days": [1, 2, 3, 4, 5],
+                    "mode": "cold",
+                    "operate": "manual",
+                    "temperature": "22",
+                    "windlevel": "4",
+                    "circle": "out",
+                    "wshld": "3",
+                }
+            ]
+        )
+        registry = entity_registry.async_get(self.hass)
+        expected = {
+            ("switch", "climate_schedule"): "on",
+            ("time", "climate_schedule_start_time"): "07:30:00",
+            ("select", "climate_schedule_days"): "weekdays",
+        }
+        for (domain, suffix), state_value in expected.items():
+            entity_id = registry.async_get_entity_id(
+                domain, "leapmotor", f"{VIN}_{suffix}"
+            )
+            self.assertIsNotNone(entity_id)
+            self.assertEqual(self.hass.states.get(entity_id).state, state_value)
+
+        coordinator = self.hass.data["leapmotor"][entry.entry_id]
+        coordinator.schedule_remote_followup_refresh = Mock()
+        self.client.set_climate_schedule_for_source = Mock(return_value={"code": 0})
+        time_id = registry.async_get_entity_id(
+            "time", "leapmotor", f"{VIN}_climate_schedule_start_time"
+        )
+        await self.hass.services.async_call(
+            "time", "set_value", {"entity_id": time_id, "time": "08:15:00"},
+            blocking=True,
+        )
+        self.client.set_climate_schedule_for_source.assert_called_once()
+        self.assertEqual(
+            self.client.set_climate_schedule_for_source.call_args.args[1],
+            "appointment_171",
+        )
+        kwargs = self.client.set_climate_schedule_for_source.call_args.kwargs
+        self.assertEqual(kwargs["start_time"], "2026-12-01 08:15:00")
+        self.assertEqual(kwargs["set_id"], "abc")
+        self.assertEqual(kwargs["days"], [1, 2, 3, 4, 5])
+        self.assertEqual(kwargs["air_position"], 3)
+
+    async def test_t03_climate_schedule_entities_hidden_without_support(self):
+        await self.load_entry()
+        registry = entity_registry.async_get(self.hass)
+        for domain, suffix in (
+            ("switch", "climate_schedule"),
+            ("time", "climate_schedule_start_time"),
+            ("select", "climate_schedule_days"),
+        ):
+            with self.subTest(domain=domain, suffix=suffix):
+                self.assertIsNone(
+                    registry.async_get_entity_id(domain, "leapmotor", f"{VIN}_{suffix}")
+                )
+
     async def test_climate_entity_reflects_state_and_air_direction(self):
         entry = await self.load_entry()
         registry = entity_registry.async_get(self.hass)
@@ -252,15 +334,34 @@ class IssueRuntimeTests(unittest.IsolatedAsyncioTestCase):
         payload = self.client._remote_control.call_args.kwargs["cmd_content"]
         self.assertEqual(payload["mode"], "hot")
         self.assertEqual(payload["position"], "wshld")
-        self.assertEqual(payload["wshld"], "1")
+        self.assertEqual(payload["wshld"], "4")
         self.assertEqual(payload["temperature"], "26")
         self.assertEqual(payload["windlevel"], "6")
+
+        self.client._remote_control.reset_mock()
+        coordinator._last_remote_results.clear()
+        await self.hass.services.async_call(
+            "climate", "set_swing_mode",
+            {"entity_id": climate_id, "swing_mode": "feet"},
+            blocking=True)
+        self.client._remote_control.assert_called_once()
+        payload = self.client._remote_control.call_args.kwargs["cmd_content"]
+        self.assertEqual(payload["position"], "all")
+        self.assertEqual(payload["wshld"], "2")
 
     async def test_other_models_keep_controls(self):
         await self.load_entry("B10")
         registry = entity_registry.async_get(self.hass)
         self.assertIsNotNone(registry.async_get_entity_id("number", "leapmotor", f"{VIN}_charge_limit_setting"))
         self.assertIsNotNone(registry.async_get_entity_id("switch", "leapmotor", f"{VIN}_charging_schedule"))
+        for domain, suffix in (
+            ("time", "charging_schedule_end_time"),
+            ("select", "charging_schedule_mode"),
+            ("select", "charging_schedule_days"),
+        ):
+            self.assertIsNotNone(
+                registry.async_get_entity_id(domain, "leapmotor", f"{VIN}_{suffix}")
+            )
 
     async def test_a10_heating_state_reaches_switch_and_binary_sensor(self):
         entry = await self.load_entry("A10")

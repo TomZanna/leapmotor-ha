@@ -81,8 +81,9 @@ from .leap_api import (
 )
 from .charging_helpers import (
     apply_charging_plan_changes,
-    build_charging_plan_payload,
+    build_charging_plan_write,
     charging_plan_days,
+    charging_plan_fields,
     charging_plan_is_complete,
     charging_plan_missing_fields,
     charging_plan_mode,
@@ -94,9 +95,16 @@ from .history_helpers import (
     seven_day_window_ms,
     summarize_mileage_energy_detail,
 )
+from .climate_helpers import (
+    air_position_code,
+    climate_schedule_state,
+    swing_mode_from_air_direction,
+)
 from .model_helpers import (
     VehicleStatusPathResolver,
+    charging_schedule_capabilities,
     climate_off_payload,
+    is_t03,
     native_window_open_position,
     native_window_position,
     vehicle_status_path,
@@ -163,6 +171,7 @@ class LeapmotorApiClient:
         self.account_p12_password_source: str | None = None
         self.remote_cert_synced = False
         self.last_api_results: dict[str, dict[str, Any]] = {}
+        self.last_charging_plan_write: dict[str, Any] = {}
         self.status_path_resolver = VehicleStatusPathResolver()
         cert_dir = Path(static_cert_dir) if static_cert_dir else Path(__file__).resolve().parent
         self.static_cert = str(cert_dir / STATIC_APP_CERT)
@@ -408,21 +417,26 @@ class LeapmotorApiClient:
         recirculate: bool = False,
         windshield_defrost: bool = False,
         air_direction: str | None = None,
+        air_position: str | int | None = None,
     ) -> dict[str, Any]:
         """Send a parameterised climate command."""
-        if air_direction is not None:
-            if air_direction not in {"face", "windshield"}:
-                raise LeapmotorApiError(
-                    "Climate air direction must be one of: face, windshield."
-                )
-            windshield_defrost = air_direction == "windshield"
+        resolved_position = (
+            air_position if air_position is not None else air_direction
+        )
+        if resolved_position is None:
+            resolved_position = "windshield" if windshield_defrost else "face"
+        if air_position_code(resolved_position) is None:
+            raise LeapmotorApiError(
+                "Climate air direction must be face, face_feet, feet, "
+                "windshield_feet, windshield or a code from 0 to 4."
+            )
         params = _build_climate_payload(
             temperature=temperature,
             mode=mode,
             windlevel=fan_speed,
             circle="in" if recirculate else "out",
             operate="manual",
-            air_direction="windshield" if windshield_defrost else "face",
+            air_position=resolved_position,
         )
         return self._remote_control(vin=vin, action=REMOTE_CTL_AC_ON, cmd_content=params)
 
@@ -437,11 +451,19 @@ class LeapmotorApiClient:
         fan_speed: int = 4,
         recirculate: bool = False,
         windshield_defrost: bool = False,
+        air_position: str | int | None = None,
         days: list[int] | None = None,
         enabled: bool = True,
         set_id: str | None = None,
+        replace_all: bool = False,
     ) -> dict[str, Any]:
-        """Replace the climate schedule list with one planned pre-conditioning entry."""
+        """Update or append one climate schedule entry (cmdId 171).
+
+        The cloud treats ``controls`` as a full-state replacement. The existing
+        list is read first and only the entry with the same ``set_id`` is
+        replaced; otherwise the new entry is appended. ``replace_all=True``
+        keeps the legacy single-entry replacement semantics.
+        """
         vehicle = self._find_vehicle_by_vin(vin)
         try:
             entry = _build_climate_schedule_entry(
@@ -452,29 +474,154 @@ class LeapmotorApiClient:
                 fan_speed=fan_speed,
                 recirculate=recirculate,
                 windshield_defrost=windshield_defrost,
+                air_position=air_position,
                 days=days,
                 enabled=enabled,
                 set_id=set_id,
             )
         except ValueError as exc:
             raise LeapmotorApiError(str(exc)) from exc
-        cmd_content = json.dumps({"controls": [entry]}, separators=(",", ":"))
-        return self._remote_control_raw(
-            vin=vehicle.vin,
-            cmd_id="171",
-            cmd_content=cmd_content,
-            action_label="set_climate_schedule",
-            vehicle=vehicle,
+        existing = self.get_climate_schedule(vin)
+        if existing is None:
+            prepare_controls = self.get_prepare_car_schedule(vin)
+            if prepare_controls is not None:
+                return self.set_prepare_car_schedule(
+                    vin,
+                    start_time=start_time,
+                    climate_enabled=True,
+                    mode=mode,
+                    operate=operate,
+                    temperature=temperature,
+                    fan_speed=fan_speed,
+                    recirculate=recirculate,
+                    windshield_defrost=windshield_defrost,
+                    air_position=air_position,
+                    days=days,
+                    enabled=enabled,
+                    set_id=set_id,
+                    replace_all=replace_all,
+                )
+        controls = self._merge_schedule_controls(
+            existing,
+            entry,
+            replace_all=replace_all,
         )
+        return self._write_schedule_controls(
+            vehicle, "171", controls, "set_climate_schedule"
+        )
+
+    def remove_climate_schedule(self, vin: str, set_id: str) -> dict[str, Any]:
+        """Remove one climate schedule entry by ``set_id`` (cmdId 171)."""
+        vehicle = self._find_vehicle_by_vin(vin)
+        controls = self.get_climate_schedule(vin)
+        if controls is None:
+            prepare_controls = self.get_prepare_car_schedule(vin)
+            if prepare_controls is not None:
+                return self.remove_prepare_car_schedule(vin, set_id)
+            raise LeapmotorApiError(
+                "Climate schedule could not be read for this vehicle."
+            )
+        remaining = [
+            entry
+            for entry in controls
+            if str(entry.get("set_id") or "") != str(set_id)
+        ]
+        if len(remaining) == len(controls):
+            raise LeapmotorApiError(f"Unknown climate schedule set_id: {set_id}")
+        return self._write_schedule_controls(
+            vehicle, "171", remaining, "remove_climate_schedule"
+        )
+
+    def remove_prepare_car_schedule(self, vin: str, set_id: str) -> dict[str, Any]:
+        """Remove one prepare-car schedule entry by ``set_id`` (cmdId 361)."""
+        vehicle = self._find_vehicle_by_vin(vin)
+        controls = self.get_prepare_car_schedule(vin)
+        if controls is None:
+            raise LeapmotorApiError(
+                "Prepare-car schedule could not be read for this vehicle."
+            )
+        remaining = [
+            entry
+            for entry in controls
+            if str(entry.get("set_id") or "") != str(set_id)
+        ]
+        if len(remaining) == len(controls):
+            raise LeapmotorApiError(f"Unknown prepare-car schedule set_id: {set_id}")
+        return self._write_schedule_controls(
+            vehicle, "361", remaining, "remove_prepare_car_schedule"
+        )
+
+    def set_climate_schedule_for_source(
+        self,
+        vin: str,
+        source: str | None,
+        **kwargs: Any,
+    ) -> dict[str, Any]:
+        """Write the climate schedule through the command the vehicle uses."""
+        if source == "appointment_361":
+            return self.set_prepare_car_schedule(vin, **kwargs)
+        return self.set_climate_schedule(vin, **kwargs)
+
+    def remove_climate_schedule_for_source(
+        self,
+        vin: str,
+        source: str | None,
+        set_id: str,
+    ) -> dict[str, Any]:
+        """Remove a climate schedule entry through the vehicle's command."""
+        if source == "appointment_361":
+            return self.remove_prepare_car_schedule(vin, set_id)
+        return self.remove_climate_schedule(vin, set_id)
 
     def cancel_climate_schedule(self, vin: str) -> dict[str, Any]:
         """Cancel all climate pre-conditioning schedules."""
         vehicle = self._find_vehicle_by_vin(vin)
+        if (
+            self.get_climate_schedule(vin) is None
+            and self.get_prepare_car_schedule(vin) is not None
+        ):
+            return self.cancel_prepare_car_schedule(vin)
+        return self._write_schedule_controls(
+            vehicle, "171", [], "cancel_climate_schedule"
+        )
+
+    @staticmethod
+    def _merge_schedule_controls(
+        existing: list[dict[str, Any]] | None,
+        entry: dict[str, Any],
+        *,
+        replace_all: bool,
+    ) -> list[dict[str, Any]]:
+        """Return the controls list for a full-state schedule write."""
+        if replace_all:
+            return [entry]
+        if existing is None:
+            raise LeapmotorApiError(
+                "Schedule could not be read for this vehicle, so it cannot be "
+                "updated safely. Pass replace_all=True to overwrite the list."
+            )
+        controls = [dict(item) for item in existing]
+        target = str(entry.get("set_id") or "")
+        for index, item in enumerate(controls):
+            if str(item.get("set_id") or "") == target:
+                controls[index] = entry
+                return controls
+        controls.append(entry)
+        return controls
+
+    def _write_schedule_controls(
+        self,
+        vehicle: Vehicle,
+        cmd_id: str,
+        controls: list[dict[str, Any]],
+        action_label: str,
+    ) -> dict[str, Any]:
+        """Send a full-state schedule list."""
         return self._remote_control_raw(
             vin=vehicle.vin,
-            cmd_id="171",
-            cmd_content='{"controls":[]}',
-            action_label="cancel_climate_schedule",
+            cmd_id=cmd_id,
+            cmd_content=json.dumps({"controls": controls}, separators=(",", ":")),
+            action_label=action_label,
             vehicle=vehicle,
         )
 
@@ -558,8 +705,10 @@ class LeapmotorApiClient:
         days: list[int] | None = None,
         enabled: bool = True,
         set_id: str | None = None,
+        air_position: str | int | None = None,
+        replace_all: bool = False,
     ) -> dict[str, Any]:
-        """Replace prepare-car schedules with one cmdId 361 schedule entry."""
+        """Update or append one cmdId 361 prepare-car schedule entry."""
         vehicle = self._find_vehicle_by_vin(vin)
         try:
             entry = _build_prepare_car_schedule_entry(
@@ -581,30 +730,27 @@ class LeapmotorApiClient:
                 destination_address=destination_address,
                 destination_latitude=destination_latitude,
                 destination_longitude=destination_longitude,
+                air_position=air_position,
                 days=days,
                 enabled=enabled,
                 set_id=set_id,
             )
         except ValueError as exc:
             raise LeapmotorApiError(str(exc)) from exc
-        cmd_content = json.dumps({"controls": [entry]}, separators=(",", ":"))
-        return self._remote_control_raw(
-            vin=vehicle.vin,
-            cmd_id="361",
-            cmd_content=cmd_content,
-            action_label="set_prepare_car_schedule",
-            vehicle=vehicle,
+        controls = self._merge_schedule_controls(
+            self.get_prepare_car_schedule(vin),
+            entry,
+            replace_all=replace_all,
+        )
+        return self._write_schedule_controls(
+            vehicle, "361", controls, "set_prepare_car_schedule"
         )
 
     def cancel_prepare_car_schedule(self, vin: str) -> dict[str, Any]:
         """Cancel all one-touch prepare-car schedules."""
         vehicle = self._find_vehicle_by_vin(vin)
-        return self._remote_control_raw(
-            vin=vehicle.vin,
-            cmd_id="361",
-            cmd_content='{"controls":[]}',
-            action_label="cancel_prepare_car_schedule",
-            vehicle=vehicle,
+        return self._write_schedule_controls(
+            vehicle, "361", [], "cancel_prepare_car_schedule"
         )
 
     def quick_cool(self, vin: str) -> dict[str, Any]:
@@ -668,8 +814,41 @@ class LeapmotorApiClient:
         recharge: int | None = None,
     ) -> dict[str, Any]:
         """Update any charging schedule field while preserving the rest."""
+        if all(
+            value is None
+            for value in (
+                enabled,
+                soc_limit,
+                start_time,
+                end_time,
+                mode,
+                days,
+                cycles,
+                recharge,
+            )
+        ):
+            raise LeapmotorApiError("No charging schedule field supplied.")
+        vehicle = self._find_vehicle_by_vin(vin)
+        if is_t03(vehicle.car_type):
+            unsupported = [
+                name
+                for name, value in (
+                    ("end_time", end_time),
+                    ("mode", mode),
+                    ("days", days),
+                    ("cycles", cycles),
+                    ("recharge", recharge),
+                )
+                if value is not None
+            ]
+            if unsupported:
+                raise LeapmotorApiError(
+                    "The T03 charging schedule supports only enabled and "
+                    f"start_time; unsupported field(s): {', '.join(unsupported)}."
+                )
         return self._set_charging_plan(
             vin,
+            vehicle=vehicle,
             enabled=enabled,
             soc_limit=soc_limit,
             start_time=start_time,
@@ -682,26 +861,55 @@ class LeapmotorApiClient:
             allow_incomplete_input=True,
         )
 
-    def _load_charging_plan(self, vin: str) -> tuple[Vehicle, dict[str, Any]]:
-        """Return the vehicle and its best known charging plan."""
-        vehicle = self._find_vehicle_by_vin(vin)
+    def _load_vehicle_status(self, vehicle: Vehicle) -> dict[str, Any]:
+        """Fetch vehicle status with one token-recovery retry."""
         try:
-            status_json = self.get_vehicle_status(vehicle)
+            return self.get_vehicle_status(vehicle)
         except LeapmotorApiError as exc:
             if not _is_token_error(exc):
                 raise
             self._recover_session(exc)
-            status_json = self.get_vehicle_status(vehicle)
-        status_charge_plan = (
-            ((status_json.get("data") or {}).get("config") or {}).get("3") or {}
+            return self.get_vehicle_status(vehicle)
+
+    @staticmethod
+    def _status_is_charging(status_json: dict[str, Any]) -> bool:
+        """Return whether a status payload describes an active charge."""
+        signal = _status_data_signal(status_json.get("data") or {})
+        return _is_charging(signal) is True
+
+
+    def _load_charging_plan(
+        self,
+        vin: str,
+        *,
+        vehicle: Vehicle | None = None,
+        status_json: dict[str, Any] | None = None,
+    ) -> tuple[Vehicle, dict[str, Any], dict[str, Any], str]:
+        """Return the vehicle, its best known plan, raw status and plan source.
+
+        The dedicated ``getAppointment`` endpoint is authoritative for schedule
+        fields. Vehicle status can omit them entirely (T03) or keep a placeholder
+        start time, so it is only a per-field fallback. This mirrors
+        markoceri/leapmotor-api 0.6.0, which fixed the same read-modify-write
+        bug in its issue #18.
+        """
+        vehicle = vehicle or self._find_vehicle_by_vin(vin)
+        status_json = status_json or self._load_vehicle_status(vehicle)
+        status_data = status_json.get("data") or {}
+        config = status_data.get("config") or {}
+        status_raw = config.get("3") or _charge_plan_from_named_status(status_data) or {}
+        appointment_raw = self.get_charge_schedule(vin) or {}
+        charge_plan = merge_charging_plans(
+            normalize_charging_plan(appointment_raw),
+            normalize_charging_plan(status_raw),
         )
-        charge_plan = normalize_charging_plan(status_charge_plan)
-        if not charging_plan_is_complete(charge_plan):
-            charge_plan = merge_charging_plans(
-                charge_plan,
-                normalize_charging_plan(self.get_charge_schedule(vin)),
-            )
-        return vehicle, charge_plan
+        if appointment_raw:
+            source = "appointment_190"
+        elif config.get("3"):
+            source = "config_3"
+        else:
+            source = "named_status"
+        return vehicle, charge_plan, status_json, source
 
     def _set_charging_plan(
         self,
@@ -717,14 +925,23 @@ class LeapmotorApiClient:
         cycles: str | None = None,
         recharge: int | None = None,
         allow_incomplete_input: bool = False,
+        vehicle: Vehicle | None = None,
+        status_json: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Update the charging plan command payload while preserving existing values."""
-        vehicle, charge_plan = self._load_charging_plan(vin)
-        if not allow_incomplete_input and not charging_plan_is_complete(charge_plan):
-            missing = ", ".join(charging_plan_missing_fields(charge_plan)) or "unknown"
+        vehicle, charge_plan, status_json, plan_source = self._load_charging_plan(
+            vin,
+            vehicle=vehicle,
+            status_json=status_json,
+        )
+        if (
+            action_label == "set_charge_limit"
+            and is_t03(vehicle.car_type)
+            and not self._status_is_charging(status_json)
+        ):
             raise LeapmotorApiError(
-                "Current charging plan is incomplete "
-                f"({missing}), cannot safely modify it."
+                "On T03 the charge limit is writable only during an active "
+                "charging session. Start charging and retry."
             )
         try:
             charge_plan = apply_charging_plan_changes(
@@ -741,17 +958,19 @@ class LeapmotorApiClient:
         except ValueError as exc:
             raise LeapmotorApiError(str(exc)) from exc
 
-        if not charging_plan_is_complete(charge_plan):
-            missing = ", ".join(charging_plan_missing_fields(charge_plan)) or "unknown"
-            raise LeapmotorApiError(
-                "Current charging plan is incomplete "
-                f"({missing}), cannot safely modify it."
-            )
-
-        cmd_content = json.dumps(
-            build_charging_plan_payload(charge_plan),
-            separators=(",", ":"),
+        payload, defaulted_fields = build_charging_plan_write(
+            charge_plan,
+            vehicle.car_type,
         )
+        self.last_charging_plan_write = {
+            "vin": vin,
+            "action": action_label,
+            "payload": payload,
+            "defaulted_fields": defaulted_fields,
+            "plan_source": plan_source,
+            "updated_at": time.time(),
+        }
+        cmd_content = json.dumps(payload, separators=(",", ":"))
         return self._remote_control_raw(
             vin=vin,
             cmd_id="190",
@@ -762,22 +981,50 @@ class LeapmotorApiClient:
 
     def get_charge_schedule(self, vin: str) -> dict[str, Any]:
         """Return the current charging schedule from the appointment endpoint."""
+        data = self.get_appointment(vin, "190")
+        return data or {}
+
+    def get_climate_schedule(self, vin: str) -> list[dict[str, Any]] | None:
+        """Return climate schedule entries, or None when the vehicle rejects it."""
+        data = self.get_appointment(vin, "171")
+        if data is None:
+            return None
+        controls = data.get("controls")
+        if not isinstance(controls, list):
+            return []
+        return [dict(entry) for entry in controls if isinstance(entry, dict)]
+
+    def get_prepare_car_schedule(self, vin: str) -> list[dict[str, Any]] | None:
+        """Return prepare-car entries, or None when the vehicle rejects it."""
+        data = self.get_appointment(vin, "361")
+        if data is None:
+            return None
+        controls = data.get("controls")
+        if not isinstance(controls, list):
+            return []
+        return [dict(entry) for entry in controls if isinstance(entry, dict)]
+
+    def get_appointment(self, vin: str, cmd_id: str) -> dict[str, Any] | None:
+        """Return one appointment payload with token recovery."""
         try:
-            return self._get_charge_schedule(vin)
+            return self._get_appointment(vin, cmd_id)
         except LeapmotorApiError as exc:
             if not _is_token_error(exc):
                 raise
             self._recover_session(exc)
-            return self._get_charge_schedule(vin)
+            return self._get_appointment(vin, cmd_id)
 
-    def _get_charge_schedule(self, vin: str) -> dict[str, Any]:
-        """Fetch the charging schedule without authentication retry."""
+    def _get_appointment(self, vin: str, cmd_id: str) -> dict[str, Any] | None:
+        """Fetch one appointment payload without authentication retry."""
+        label = f"appointment {cmd_id}"
         headers = self._build_signed_headers(
             vin=vin,
-            body_params={"cmdId": "190"},
+            body_params={"cmdId": cmd_id},
         )
         headers.update(self._auth_headers(content_type="application/x-www-form-urlencoded"))
-        body = f"vin={requests.utils.quote(vin, safe='')}&cmdId=190"
+        quoted_vin = requests.utils.quote(vin, safe="")
+        quoted_cmd = requests.utils.quote(str(cmd_id), safe="")
+        body = f"vin={quoted_vin}&cmdId={quoted_cmd}"
         response = self._post_with_curl(
             path="/carownerservice/oversea/vehicle/v1/app/remote/ctl/getAppointment",
             headers=headers,
@@ -788,39 +1035,39 @@ class LeapmotorApiClient:
             response_body = json.loads(response["body"])
         except ValueError as exc:
             self._record_api_result(
-                "charge schedule",
+                label,
                 status_code=response["status_code"],
                 code=None,
                 message="non_json",
             )
             raise LeapmotorApiError(
-                f"charge schedule returned non-JSON response: {response['body'][:200]}"
+                f"{label} returned non-JSON response: {response['body'][:200]}"
             ) from exc
 
         result_code = response_body.get("result", response_body.get("code"))
         message = response_body.get("message")
         self._record_api_result(
-            "charge schedule",
+            label,
             status_code=response["status_code"],
             code=result_code,
             message=message,
         )
         if response["status_code"] != 200 or result_code != 0:
             if "permission" in str(message or "").lower():
-                return {}
+                return None
             raise LeapmotorApiError(
-                f"Leapmotor charge schedule failed: {message or response['body'][:200]}"
+                f"Leapmotor {label} failed: {message or response['body'][:200]}"
             )
 
-        schedule = response_body.get("data")
-        if not schedule:
-            return {}
-        if isinstance(schedule, str):
+        data = response_body.get("data")
+        if not data:
+            return None
+        if isinstance(data, str):
             try:
-                schedule = json.loads(schedule)
+                data = json.loads(data)
             except ValueError:
-                return {}
-        return dict(schedule) if isinstance(schedule, dict) else {}
+                return None
+        return dict(data) if isinstance(data, dict) else None
 
     def send_destination(
         self,
@@ -892,6 +1139,25 @@ class LeapmotorApiClient:
                 self.get_charging_daily_detail,
                 vehicle,
             )
+            charge_plan_json = None
+            climate_schedule_json = None
+            prepare_car_schedule_json = None
+            if is_t03(vehicle.car_type):
+                charge_plan_json = self._fetch_optional_read(
+                    "charge schedule",
+                    lambda target: self.get_charge_schedule(target.vin),
+                    vehicle,
+                )
+                climate_schedule_json = self._fetch_optional_read(
+                    "climate schedule",
+                    lambda target: self.get_climate_schedule(target.vin),
+                    vehicle,
+                )
+                prepare_car_schedule_json = self._fetch_optional_read(
+                    "prepare car schedule",
+                    lambda target: self.get_prepare_car_schedule(target.vin),
+                    vehicle,
+                )
             vehicle_data = normalize_vehicle(
                 vehicle,
                 status,
@@ -902,6 +1168,9 @@ class LeapmotorApiClient:
                 consumption_today_json=consumption_today,
                 picture_json=picture,
                 charging_daily_json=charging_daily,
+                charge_plan_json=charge_plan_json,
+                climate_schedule_json=climate_schedule_json,
+                prepare_car_schedule_json=prepare_car_schedule_json,
                 history_timezone=self.history_timezone,
             )
             vehicle_data["notifications"] = notifications
@@ -913,7 +1182,7 @@ class LeapmotorApiClient:
         label: str,
         fetcher: Any,
         vehicle: Vehicle,
-    ) -> dict[str, Any] | None:
+    ) -> Any | None:
         """Fetch optional read-only data without failing the whole update."""
         try:
             return fetcher(vehicle)
@@ -2117,16 +2386,55 @@ def normalize_vehicle(
     consumption_today_json: dict[str, Any] | None = None,
     picture_json: dict[str, Any] | None = None,
     charging_daily_json: dict[str, Any] | None = None,
+    charge_plan_json: dict[str, Any] | None = None,
+    climate_schedule_json: list[dict[str, Any]] | None = None,
+    prepare_car_schedule_json: list[dict[str, Any]] | None = None,
     history_timezone: tzinfo | None = None,
 ) -> dict[str, Any]:
     """Normalize Leapmotor status payload into Home Assistant-friendly values."""
     status_data = status_json.get("data") or {}
     signal = _status_data_signal(status_data)
     config = status_data.get("config") or {}
-    charge_plan = normalize_charging_plan(
-        config.get("3") or _charge_plan_from_named_status(status_data)
+    status_charge_plan_raw = (
+        config.get("3") or _charge_plan_from_named_status(status_data) or {}
     )
-    t03 = str(vehicle.car_type or "").strip().upper() == "T03"
+    appointment_charge_plan_raw = charge_plan_json or {}
+    appointment_plan = normalize_charging_plan(appointment_charge_plan_raw)
+    status_plan = normalize_charging_plan(status_charge_plan_raw)
+    charge_plan = merge_charging_plans(appointment_plan, status_plan)
+    if appointment_charge_plan_raw:
+        charge_plan_source = "appointment_190"
+    elif config.get("3"):
+        charge_plan_source = "config_3"
+    else:
+        charge_plan_source = "named_status"
+    if status_plan.get("percent") is not None:
+        charge_limit_percent = status_plan.get("percent")
+        charge_limit_source = "config_3" if config.get("3") else "named_status"
+    elif appointment_plan.get("percent") is not None:
+        charge_limit_percent = appointment_plan.get("percent")
+        charge_limit_source = "appointment_190"
+    else:
+        charge_limit_percent = charge_plan.get("percent")
+        charge_limit_source = "named_status"
+    t03 = is_t03(vehicle.car_type)
+    schedule_capabilities = charging_schedule_capabilities(vehicle.car_type)
+    if climate_schedule_json:
+        climate_schedule_source = "appointment_171"
+        climate_schedule_entries = climate_schedule_json
+    elif prepare_car_schedule_json:
+        climate_schedule_source = "appointment_361"
+        climate_schedule_entries = prepare_car_schedule_json
+    elif climate_schedule_json is not None:
+        climate_schedule_source = "appointment_171"
+        climate_schedule_entries = climate_schedule_json
+    elif prepare_car_schedule_json is not None:
+        climate_schedule_source = "appointment_361"
+        climate_schedule_entries = prepare_car_schedule_json
+    else:
+        climate_schedule_source = "unavailable"
+        climate_schedule_entries = None
+    climate_schedule = climate_schedule_state(climate_schedule_entries)
     paused_connector = (
         t03 and not _vehicle_precludes_charging(signal)
         and _safe_int(signal.get("1149")) == 0
@@ -2252,8 +2560,9 @@ def normalize_vehicle(
             "is_plugged_in": True if paused_connector else _is_plugged_in(signal),
             "is_regening": _is_regening(signal),
             "connection_state": "plugged_in" if paused_connector else _charging_connection_state(signal),
-            "charge_limit_percent": charge_plan.get("percent"),
-            "charge_limit_source": "config_3" if config.get("3") else "named_status",
+            "charge_limit_percent": charge_limit_percent,
+            "charge_limit_source": charge_limit_source,
+            "charge_limit_appointment_raw": appointment_charge_plan_raw.get("chargesoc"),
             "charge_limit_reliability": "unverified" if t03 else "reported",
             "remaining_charge_minutes": _safe_int(signal.get("1200")),
             "charging_power_kw": _charging_power_kw(signal),
@@ -2275,9 +2584,28 @@ def normalize_vehicle(
             "charging_planned_recharge": charge_plan.get("recharge"),
             "charging_planned_mode": charging_plan_mode(charge_plan),
             "charging_planned_days": list(charging_plan_days(charge_plan) or []),
-            "charging_plan_complete": charging_plan_is_complete(charge_plan),
-            "charging_plan_missing_fields": charging_plan_missing_fields(charge_plan),
+            "charging_plan_complete": charging_plan_is_complete(
+                charge_plan, vehicle.car_type
+            ),
+            "charging_plan_missing_fields": charging_plan_missing_fields(
+                charge_plan, vehicle.car_type
+            ),
             "charging_plan_updated_at": charge_plan.get("updateTime"),
+            "charging_plan_source": charge_plan_source,
+            "charging_schedule_capabilities": schedule_capabilities,
+        },
+        "climate_schedule": {
+            "source": climate_schedule_source,
+            "available": climate_schedule_source != "unavailable",
+            "entries": list(climate_schedule_entries or []),
+            "set_id": climate_schedule.get("set_id"),
+            "enabled": climate_schedule.get("enabled"),
+            "start": climate_schedule.get("start"),
+            "days": climate_schedule.get("days"),
+            "day_preset": climate_schedule.get("day_preset"),
+            "air_position": climate_schedule.get("air_position"),
+            "air_position_code": climate_schedule.get("air_position_code"),
+            "raw": climate_schedule.get("entry"),
         },
         "history": {
             "total_mileage_km": mileage_data.get("totalmileage"),
@@ -2337,17 +2665,30 @@ def normalize_vehicle(
             "status_payload_keys": status_payload_keys,
             "status_signal_count": len(signal),
             "status_has_config": bool(config),
-            "charging_plan_source": "config_3" if config.get("3") else "named_status",
+            "charging_plan_source": charge_plan_source,
             "charging_plan_start_raw": charge_plan.get("beginTime"),
             "charging_plan_end_raw": charge_plan.get("endTime"),
             "charging_plan_cycles_raw": charge_plan.get("cycles"),
             "charging_plan_circulation_raw": charge_plan.get("circulation"),
             "charging_plan_recharge_raw": charge_plan.get("recharge"),
-            "charging_plan_complete": charging_plan_is_complete(charge_plan),
-            "charging_plan_missing_fields": charging_plan_missing_fields(charge_plan),
+            "charging_plan_appointment_raw": appointment_charge_plan_raw or None,
+            "charging_plan_complete": charging_plan_is_complete(
+                charge_plan, vehicle.car_type
+            ),
+            "charging_plan_missing_fields": charging_plan_missing_fields(
+                charge_plan, vehicle.car_type
+            ),
+            "charging_plan_supported_fields": list(
+                charging_plan_fields(vehicle.car_type)
+            ),
             "charging_plan_update_raw": charge_plan.get("updateTime"),
             "charge_limit_plan_raw": charge_plan.get("percent"),
+            "charge_limit_appointment_raw": appointment_charge_plan_raw.get("chargesoc"),
             "charge_limit_named_status_raw": status_data.get("chargesocSetting"),
+            "climate_schedule_source": climate_schedule_source,
+            "climate_schedule_raw": climate_schedule.get("entry"),
+            "climate_schedule_start_raw": climate_schedule.get("start"),
+            "climate_schedule_days_raw": climate_schedule.get("days"),
             "battery_soc_named_raw": status_data.get("soc"),
             "battery_soc_signal_raw": (
                 status_data["signal"].get("1204")
@@ -2408,6 +2749,9 @@ def normalize_vehicle(
             "climate_fan_volume": _safe_int(status_data.get("acAirVolume")),
             "climate_fan_volume_setting": _safe_int(status_data.get("acAirVolumeSetting")),
             "climate_air_direction": _safe_int(status_data.get("acWindDirection")),
+            "climate_air_direction_name": swing_mode_from_air_direction(
+                status_data.get("acWindDirection")
+            ),
             "climate_temp_mode": _safe_bool(status_data.get("acTempMode")),
             "climate_cooling_heating_mode": _safe_int(status_data.get("acCoolingAndHeating")),
             "climate_min_single_temp_c": _safe_float(status_data.get("minSingleTemp")),
@@ -2542,6 +2886,7 @@ def _build_climate_schedule_entry(
     days: list[int] | None,
     enabled: bool,
     set_id: str | None,
+    air_position: str | int | None = None,
 ) -> dict[str, Any]:
     """Build one climate pre-conditioning schedule entry for cmdId 171."""
     if mode not in {"cold", "hot", "nohotcold"}:
@@ -2553,6 +2898,13 @@ def _build_climate_schedule_entry(
     if not 1 <= int(fan_speed) <= 7:
         raise ValueError(f"Climate schedule fan speed must be 1..7: {fan_speed}")
 
+    resolved_position = air_position
+    if resolved_position is None:
+        resolved_position = 4 if windshield_defrost else 0
+    position_code = air_position_code(resolved_position)
+    if position_code is None:
+        raise ValueError("Climate schedule air position must be 0..4 or a known name.")
+    position, wshld = _air_position_fields(position_code, windshield_position=False)
     normalized_days = _normalize_climate_schedule_days(days or [])
     now_ms = int(time.time() * 1000)
     return {
@@ -2561,10 +2913,10 @@ def _build_climate_schedule_entry(
         "temperature": str(int(temperature)),
         "circle": "in" if recirculate else "out",
         "windlevel": str(int(fan_speed)),
-        "wshld": "2" if windshield_defrost else "1",
+        "wshld": wshld,
         "days": normalized_days,
         "on": "1" if enabled else "0",
-        "position": "all",
+        "position": position,
         "start_time": _normalize_climate_schedule_start_time(start_time),
         "set_id": set_id.strip() if set_id and set_id.strip() else _new_climate_schedule_id(now_ms),
         "update_time": str(now_ms),
@@ -2620,6 +2972,7 @@ def _build_prepare_car_schedule_entry(
     days: list[int] | None,
     enabled: bool,
     set_id: str | None,
+    air_position: str | int | None = None,
 ) -> dict[str, Any]:
     """Build one one-touch vehicle preparation schedule entry for cmdId 361."""
     now_ms = int(time.time() * 1000)
@@ -2642,6 +2995,7 @@ def _build_prepare_car_schedule_entry(
             destination_address=destination_address,
             destination_latitude=destination_latitude,
             destination_longitude=destination_longitude,
+            air_position=air_position,
         ),
         "days": _normalize_climate_schedule_days(days or []),
         "enable": bool(enabled),
@@ -2669,6 +3023,7 @@ def _build_prepare_car_datacontent(
     destination_address: str | None,
     destination_latitude: float | None,
     destination_longitude: float | None,
+    air_position: str | int | None = None,
 ) -> dict[str, Any]:
     """Build the cmdId 360/361 datacontent bundle captured from the B10 app."""
     datacontent: dict[str, Any] = {}
@@ -2681,14 +3036,23 @@ def _build_prepare_car_datacontent(
             raise ValueError(f"Prepare-car temperature must be 18..32: {temperature}")
         if not 1 <= int(fan_speed) <= 7:
             raise ValueError(f"Prepare-car fan speed must be 1..7: {fan_speed}")
+        resolved_position = air_position
+        if resolved_position is None:
+            resolved_position = 4 if windshield_defrost else 0
+        position_code = air_position_code(resolved_position)
+        if position_code is None:
+            raise ValueError(
+                "Prepare-car air position must be 0..4 or a known name."
+            )
+        position, wshld = _air_position_fields(position_code, windshield_position=False)
         datacontent["air_condition"] = {
             "mode": mode,
             "temperature": str(int(temperature)),
             "circle": "in" if recirculate else "out",
             "windlevel": str(int(fan_speed)),
-            "wshld": "2" if windshield_defrost else "1",
+            "wshld": wshld,
             "operate": operate,
-            "position": "all",
+            "position": position,
             "enable": True,
         }
 
@@ -2967,6 +3331,17 @@ def _safe_float(raw: Any) -> float | None:
         return None
 
 
+def _air_position_fields(
+    code: int,
+    *,
+    windshield_position: bool = True,
+) -> tuple[str, str]:
+    """Return the cmdId 170/171/360 outlet fields for a raw 0..4 code."""
+    if not windshield_position:
+        return ("all", str(code))
+    return ("wshld" if code >= 3 else "all", str(code))
+
+
 def _build_climate_payload(
     *,
     temperature: int | None,
@@ -2974,7 +3349,8 @@ def _build_climate_payload(
     windlevel: int | None,
     circle: str | None,
     operate: str,
-    air_direction: str = "face",
+    air_direction: str | None = None,
+    air_position: str | int | None = None,
 ) -> dict[str, str]:
     """Build the cmd_id=170 climate payload used by the official app."""
     resolved_mode = mode or "nohotcold"
@@ -2988,24 +3364,29 @@ def _build_climate_payload(
         raise LeapmotorApiError("Climate mode must be one of: cold, hot, wind, nohotcold.")
     if resolved_circle not in {"in", "out"}:
         raise LeapmotorApiError("Climate circulation must be one of: in, out.")
-    if air_direction not in {"face", "windshield"}:
+    resolved_position = air_position if air_position is not None else air_direction
+    if resolved_position is None:
+        resolved_position = "face"
+    position_code = air_position_code(resolved_position)
+    if position_code is None:
         raise LeapmotorApiError(
-            "Climate air direction must be one of: face, windshield."
+            "Climate air direction must be face, face_feet, feet, "
+            "windshield_feet, windshield or a code from 0 to 4."
         )
     if resolved_temperature < 18 or resolved_temperature > 32:
         raise LeapmotorApiError("Climate temperature must be between 18 and 32.")
     if resolved_windlevel < 1 or resolved_windlevel > 7:
         raise LeapmotorApiError("Climate fan level must be between 1 and 7.")
 
-    windshield = air_direction == "windshield"
+    position, wshld = _air_position_fields(position_code)
     return {
         "circle": resolved_circle,
         "mode": resolved_mode,
         "operate": operate,
-        "position": "wshld" if windshield else "all",
+        "position": position,
         "temperature": str(resolved_temperature),
         "windlevel": str(resolved_windlevel),
-        "wshld": "1" if windshield else "0",
+        "wshld": wshld,
     }
 
 

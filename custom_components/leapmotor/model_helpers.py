@@ -20,6 +20,37 @@ WINDOW_POSITION_SCALE = {
 }
 
 
+def is_t03(car_type: object) -> bool:
+    """Return whether a vehicle model is a T03 (case/space tolerant)."""
+    return str(car_type or "").strip().upper() == "T03"
+
+
+def charging_schedule_capabilities(car_type: object) -> dict[str, bool]:
+    """Return the charging-schedule fields a model's app exposes.
+
+    The T03 app only has an on/off switch and a departure (start) time. The
+    other EU models expose the full plan including end time, recurrence and
+    weekdays. This is a capability statement about the app/cloud contract, not
+    a hardware claim.
+    """
+    if is_t03(car_type):
+        return {
+            "enabled": True,
+            "start_time": True,
+            "end_time": False,
+            "mode": False,
+            "days": False,
+        }
+    return {
+        "enabled": True,
+        "start_time": True,
+        "end_time": True,
+        "mode": True,
+        "days": True,
+    }
+
+
+
 class VehicleStatusPathResolver:
     """Remember the working model-specific status path for each VIN."""
 

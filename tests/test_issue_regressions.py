@@ -20,7 +20,9 @@ class ChargingTests(unittest.TestCase):
     def test_t03_uses_the_preserved_plan_path(self):
         plan = {"isEnable": "1", "percent": 90, "beginTime": "00:00",
                 "endTime": "06:00", "cycles": "1,2,3,4,5"}
-        self.client.get_vehicle_status.return_value = {"data": {"config": {"3": plan}}}
+        self.client.get_vehicle_status.return_value = {
+            "data": {"config": {"3": plan}, "signal": {"1149": 2}}
+        }
         for model in ("T03", " t03 "):
             self.client._find_vehicle_by_vin.return_value.car_type = model
             self.client.set_charge_limit("SYNTHETIC", 80)
@@ -37,7 +39,7 @@ class ChargingTests(unittest.TestCase):
             ])
             self.assertEqual(self.client._remote_control_raw.call_args.kwargs["cmd_id"], "190")
             self.client._remote_control_raw.reset_mock()
-        self.client.get_charge_schedule.assert_not_called()
+            self.client.get_charge_schedule.reset_mock()
 
     def test_complete_plan_preserved_for_supported_models(self):
         plan = {"isEnable": "0", "percent": 95, "beginTime": "00:00",
@@ -53,9 +55,9 @@ class ChargingTests(unittest.TestCase):
             self.client.set_charging_plan_enabled("SYNTHETIC", True)
             payload = json.loads(self.client._remote_control_raw.call_args.kwargs["cmd_content"])
             self.assertEqual((payload["chargeEnable"], payload["chargesoc"]), (1, 95))
-        self.client.get_charge_schedule.assert_not_called()
+        self.client.get_charge_schedule.assert_called()
 
-    def test_incomplete_plan_never_invents_schedule(self):
+    def test_incomplete_plan_uses_per_field_defaults(self):
         self.client._find_vehicle_by_vin.return_value.car_type = "B10"
         complete = {"isEnable": 0, "percent": 95, "beginTime": "00:00",
                     "endTime": "06:00", "cycles": "1,3,5"}
@@ -65,9 +67,18 @@ class ChargingTests(unittest.TestCase):
             with self.subTest(missing=missing):
                 for method, value in ((self.client.set_charge_limit, 80),
                                       (self.client.set_charging_plan_enabled, True)):
-                    with self.assertRaisesRegex(api.LeapmotorApiError, "incomplete"):
-                        method("SYNTHETIC", value)
-        self.client._remote_control_raw.assert_not_called()
+                    self.client._remote_control_raw.reset_mock()
+                    method("SYNTHETIC", value)
+                    payload = json.loads(
+                        self.client._remote_control_raw.call_args.kwargs["cmd_content"]
+                    )
+                    self.assertEqual(
+                        set(payload),
+                        {"chargeEnable", "chargesoc", "circulation", "cycles",
+                         "endtime", "recharge", "starttime"},
+                    )
+                    self.assertIn(payload["starttime"], ("00:00", "08:00"))
+                    self.assertIn(payload["cycles"], ("1,3,5", "1,2,3,4,5,6,7"))
 
     def test_appointment_fills_missing_fields(self):
         self.client._find_vehicle_by_vin.return_value.car_type = "C10"
@@ -76,9 +87,10 @@ class ChargingTests(unittest.TestCase):
             "starttime": "00:00", "endtime": "08:00", "cycles": "1,2", "circulation": 1}
         self.client.set_charging_plan_enabled("SYNTHETIC", False)
         payload = json.loads(self.client._remote_control_raw.call_args.kwargs["cmd_content"])
-        self.assertEqual((payload["chargeEnable"], payload["chargesoc"], payload["starttime"]), (0, 90, "00:00"))
+        self.assertEqual((payload["chargeEnable"], payload["chargesoc"], payload["starttime"]), (0, 85, "00:00"))
 
     def test_set_charging_schedule_once_and_repeat(self):
+        self.client._find_vehicle_by_vin.return_value.car_type = "B10"
         plan = {"isEnable": "1", "percent": 90, "beginTime": "23:00",
                 "endTime": "07:00", "cycles": "1,1,1,1,1,0,0",
                 "circulation": 1, "recharge": 0}
@@ -135,14 +147,64 @@ class ChargingTests(unittest.TestCase):
             ["charge_start", "charge_stop", "healthy_charging_on", "healthy_charging_off"],
         )
 
-    def test_t03_never_invents_missing_schedule_fields(self):
+    def test_t03_preserves_appointment_start_and_enable(self):
         self.client.get_vehicle_status.return_value = {"data": {
-            "chargesocSetting": 90, "chargeTimeSetting": "00:00"}}
-        for method, value in ((self.client.set_charge_limit, 80),
-                              (self.client.set_charging_plan_enabled, True)):
-            with self.subTest(method=method.__name__):
-                with self.assertRaisesRegex(api.LeapmotorApiError, "incomplete"):
-                    method("SYNTHETIC", value)
+            "chargesocSetting": 90, "chargeTimeSetting": "00:00",
+            "signal": {"1149": 2},
+        }}
+        self.client.get_charge_schedule.return_value = {
+            "chargeEnable": 1, "chargesoc": 100, "circulation": 0,
+            "starttime": "20:16",
+        }
+        self.client.set_charge_limit("SYNTHETIC", 80)
+        payload = json.loads(
+            self.client._remote_control_raw.call_args.kwargs["cmd_content"]
+        )
+        self.assertEqual(payload, {
+            "chargeEnable": 1,
+            "chargesoc": 80,
+            "circulation": 0,
+            "cycles": "1,2,3,4,5,6,7",
+            "endtime": "08:00",
+            "recharge": 0,
+            "starttime": "20:16",
+        })
+        self.assertEqual(
+            self.client.last_charging_plan_write["plan_source"], "appointment_190"
+        )
+        self.client._remote_control_raw.reset_mock()
+        self.client.set_charging_plan_enabled("SYNTHETIC", False)
+        payload = json.loads(
+            self.client._remote_control_raw.call_args.kwargs["cmd_content"]
+        )
+        self.assertEqual(
+            (payload["chargeEnable"], payload["starttime"], payload["chargesoc"]),
+            (0, "20:16", 100),
+        )
+
+    def test_t03_charge_limit_requires_active_charging(self):
+        self.client.get_vehicle_status.return_value = {"data": {"signal": {}}}
+        self.client.get_charge_schedule.return_value = {
+            "chargeEnable": 1, "chargesoc": 100, "circulation": 0,
+            "starttime": "20:16",
+        }
+        with self.assertRaisesRegex(api.LeapmotorApiError, "active charging"):
+            self.client.set_charge_limit("SYNTHETIC", 80)
+        self.client._remote_control_raw.assert_not_called()
+
+    def test_t03_rejects_unsupported_schedule_fields(self):
+        for kwargs in (
+            {"end_time": "07:00"},
+            {"mode": "once"},
+            {"days": [1, 2]},
+            {"cycles": "1,0,1,0,1,0,1"},
+            {"recharge": 1},
+        ):
+            with self.subTest(kwargs=kwargs):
+                with self.assertRaisesRegex(api.LeapmotorApiError, "supports only"):
+                    self.client.set_charging_schedule(
+                        "SYNTHETIC", enabled=True, start_time="07:00", **kwargs
+                    )
         self.client._remote_control_raw.assert_not_called()
 
 
@@ -157,6 +219,77 @@ class NormalizationTests(unittest.TestCase):
         self.assertIsNone(result["charging"]["charging_planned_enabled"])
         self.assertIsNone(result["charging"]["charging_planned_start"])
         self.assertEqual(result["diagnostics"]["charging_plan_start_raw"], "00:00")
+
+    def test_t03_appointment_plan_populates_schedule(self):
+        appointment = {
+            "chargeEnable": 1,
+            "chargesoc": 100,
+            "circulation": 0,
+            "starttime": "20:16",
+        }
+        result = self.normalize(
+            "T03",
+            {"chargesocSetting": 90, "chargeTimeSetting": "00:00"},
+            charge_plan_json=appointment,
+        )
+        charging = result["charging"]
+        self.assertEqual(charging["charging_planned_enabled"], 1)
+        self.assertEqual(charging["charging_planned_start"], "20:16")
+        self.assertEqual(charging["charging_plan_source"], "appointment_190")
+        self.assertEqual(charging["charge_limit_source"], "named_status")
+        self.assertEqual(charging["charge_limit_percent"], 90)
+        self.assertTrue(charging["charging_plan_complete"])
+        self.assertFalse(
+            charging["charging_schedule_capabilities"]["end_time"]
+        )
+
+    def test_climate_schedule_normalization(self):
+        result = self.normalize(
+            "T03",
+            {"signal": {}},
+            climate_schedule_json=[
+                {
+                    "set_id": "abc",
+                    "on": "1",
+                    "start_time": "2026-12-01 07:30:00",
+                    "days": [3, 4],
+                    "wshld": "3",
+                }
+            ],
+        )
+        schedule = result["climate_schedule"]
+        self.assertEqual(schedule["source"], "appointment_171")
+        self.assertTrue(schedule["available"])
+        self.assertIs(schedule["enabled"], True)
+        self.assertEqual(schedule["start"], "2026-12-01 07:30:00")
+        self.assertEqual(schedule["days"], [3, 4])
+        self.assertEqual(schedule["air_position"], "windshield_feet")
+        self.assertEqual(schedule["air_position_code"], 3)
+
+    def test_climate_schedule_unavailable_without_appointment_data(self):
+        result = self.normalize("T03", {"signal": {}})
+        self.assertEqual(result["climate_schedule"]["source"], "unavailable")
+        self.assertFalse(result["climate_schedule"]["available"])
+
+    def test_prepare_car_schedule_wins_when_climate_list_is_empty(self):
+        result = self.normalize(
+            "T03",
+            {"signal": {}},
+            climate_schedule_json=[],
+            prepare_car_schedule_json=[
+                {
+                    "set_id": "prepare",
+                    "enable": True,
+                    "start_time": "2026-12-01 07:30:00",
+                    "days": [0],
+                    "datacontent": {"air_condition": {"wshld": "4"}},
+                }
+            ],
+        )
+        schedule = result["climate_schedule"]
+        self.assertEqual(schedule["source"], "appointment_361")
+        self.assertEqual(schedule["air_position"], "windshield")
+        self.assertEqual(schedule["days"], [0])
 
     def test_midnight_is_valid_when_enabled_state_exists(self):
         for enabled in (0, 1, "0", "1"):

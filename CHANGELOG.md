@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.8.0b8 - 2026-11-28
+
+- Fix T03 charge-plan writes: read the current plan from the dedicated
+  `getAppointment` cmdId 190 endpoint first and fill only genuinely missing
+  unchanged fields. This ports the verified contract of
+  `markoceri/leapmotor-api` 0.6.0 (issue #18) and restores charge-limit writes
+  that previously failed on a missing `cycles`/`endtime` value.
+- Write the T03 charge limit only during an active charging session, and expose
+  `charge_limit_write_requested`, `charge_limit_write_readback` and
+  `charge_limit_write_confirmed` on the next poll.
+- Keep the T03 schedule switch and departure time populated from the
+  appointment response and add an optimistic post-write override. T03 no longer
+  creates end-time, recurrence or weekday entities; obsolete registry entries
+  are removed.
+- Allow `leapmotor.set_charging_schedule` without `enabled` so a start time or
+  limit can be changed alone.
+- Add climate schedule entities and non-destructive update by `set_id` for
+  cmdId 171/361, plus `leapmotor.remove_climate_schedule`.
+- Map the raw `acWindDirection` 0-4 positions (`face`, `face+feet`, `feet`,
+  `windshield+feet`, `windshield`) and use them in climate, climate-schedule
+  and prepare-car payloads.
+- Add offline contract tests against checked-in `leapmotor-api` 0.6.0 fixtures.
+  The package is not a runtime or test dependency.
+
 ## 0.8.0b7 - 2026-11-28
 
 - Add native charging controls for every EU model, including T03: immediate

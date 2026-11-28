@@ -51,8 +51,28 @@ class ClimatePayloadTests(unittest.TestCase):
         )
         self.assertEqual((face["position"], face["wshld"]), ("all", "0"))
         self.assertEqual(
-            (windshield["position"], windshield["wshld"]), ("wshld", "1")
+            (windshield["position"], windshield["wshld"]), ("wshld", "4")
         )
+
+    def test_all_air_position_codes(self) -> None:
+        expected = {
+            "face": ("all", "0"),
+            "face_feet": ("all", "1"),
+            "feet": ("all", "2"),
+            "windshield_feet": ("wshld", "3"),
+            "windshield": ("wshld", "4"),
+        }
+        for name, fields in expected.items():
+            with self.subTest(name=name):
+                payload = api._build_climate_payload(
+                    temperature=24,
+                    mode="cold",
+                    windlevel=4,
+                    circle="out",
+                    operate="manual",
+                    air_position=name,
+                )
+                self.assertEqual((payload["position"], payload["wshld"]), fields)
 
     def test_wind_alias_maps_to_vent(self) -> None:
         payload = api._build_climate_payload(
@@ -72,7 +92,7 @@ class ClimatePayloadTests(unittest.TestCase):
                 windlevel=4,
                 circle="out",
                 operate="manual",
-                air_direction="feet",
+                air_direction="unsupported",
             )
 
 
@@ -102,7 +122,7 @@ class SetClimateTests(unittest.TestCase):
         self.assertEqual(payload["windlevel"], "7")
         self.assertEqual(payload["circle"], "in")
         self.assertEqual(payload["position"], "wshld")
-        self.assertEqual(payload["wshld"], "1")
+        self.assertEqual(payload["wshld"], "4")
 
     def test_explicit_face_direction(self) -> None:
         self.client.set_climate(
@@ -125,14 +145,24 @@ class SetClimateTests(unittest.TestCase):
         )
         payload = self._sent_payload()
         self.assertEqual(payload["position"], "wshld")
-        self.assertEqual(payload["wshld"], "1")
+        self.assertEqual(payload["wshld"], "4")
+
+    def test_feet_direction_is_now_supported(self) -> None:
+        self.client.set_climate(
+            "SYNTHETIC",
+            mode="cold",
+            air_position="feet",
+        )
+        payload = self._sent_payload()
+        self.assertEqual(payload["position"], "all")
+        self.assertEqual(payload["wshld"], "2")
 
     def test_unknown_direction_is_rejected_before_remote_call(self) -> None:
         with self.assertRaisesRegex(api.LeapmotorApiError, "air direction"):
             self.client.set_climate(
                 "SYNTHETIC",
                 mode="cold",
-                air_direction="feet",
+                air_direction="unsupported",
             )
         self.client._remote_control.assert_not_called()
 

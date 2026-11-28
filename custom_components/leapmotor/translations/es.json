@@ -101,13 +101,38 @@
   "config_subentries": {
     "vehicle": {
       "entry_type": "Vehículo",
-      "initiate_flow": {"user": "Añadir vehículo"},
-      "step": {
-        "user": {"title": "Seleccionar vehículo", "data": {"vin": "Vehículo"}},
-        "vehicle": {"title": "Configurar vehículo", "description": "El PIN y el token de ABRP solo se aplican a este vehículo.", "data": {"operation_password": "PIN del vehículo (opcional, para control)", "abrp_enabled": "Activar datos en vivo de ABRP", "abrp_token": "Token genérico de ABRP"}},
-        "reconfigure": {"title": "Configurar {vehicle}", "description": "Cambia el PIN y el token de ABRP solo para este vehículo.", "data": {"operation_password": "PIN del vehículo (opcional, para control)", "abrp_enabled": "Activar datos en vivo de ABRP", "abrp_token": "Token genérico de ABRP"}}
+      "initiate_flow": {
+        "user": "Añadir vehículo"
       },
-      "abort": {"all_vehicles_configured": "Todos los vehículos de esta cuenta ya están configurados."}
+      "step": {
+        "user": {
+          "title": "Seleccionar vehículo",
+          "data": {
+            "vin": "Vehículo"
+          }
+        },
+        "vehicle": {
+          "title": "Configurar vehículo",
+          "description": "El PIN y el token de ABRP solo se aplican a este vehículo.",
+          "data": {
+            "operation_password": "PIN del vehículo (opcional, para control)",
+            "abrp_enabled": "Activar datos en vivo de ABRP",
+            "abrp_token": "Token genérico de ABRP"
+          }
+        },
+        "reconfigure": {
+          "title": "Configurar {vehicle}",
+          "description": "Cambia el PIN y el token de ABRP solo para este vehículo.",
+          "data": {
+            "operation_password": "PIN del vehículo (opcional, para control)",
+            "abrp_enabled": "Activar datos en vivo de ABRP",
+            "abrp_token": "Token genérico de ABRP"
+          }
+        }
+      },
+      "abort": {
+        "all_vehicles_configured": "Todos los vehículos de esta cuenta ya están configurados."
+      }
     }
   },
   "entity": {
@@ -139,8 +164,12 @@
       "charging_planned_end": {
         "name": "Fin de carga programada"
       },
-      "charging_planned_cycles": {"name": "Dias del programa (raw)"},
-      "charging_planned_recharge": {"name": "Recarga del programa (raw)"},
+      "charging_planned_cycles": {
+        "name": "Dias del programa (raw)"
+      },
+      "charging_planned_recharge": {
+        "name": "Recarga del programa (raw)"
+      },
       "charging_planned_circulation": {
         "name": "Repetición de carga programada"
       },
@@ -368,7 +397,9 @@
       "is_charging": {
         "name": "Cargando"
       },
-      "charging_plan_complete": {"name": "Plan de carga completo"},
+      "charging_plan_complete": {
+        "name": "Plan de carga completo"
+      },
       "charging_planned_weekly": {
         "name": "Programa de carga semanal"
       },
@@ -592,8 +623,11 @@
           },
           "swing_mode": {
             "state": {
-              "face": "Ventilación frontal",
-              "windshield": "Parabrisas"
+              "face": "Frontal",
+              "windshield": "Parabrisas",
+              "face_feet": "Frontal + pies",
+              "feet": "Pies",
+              "windshield_feet": "Parabrisas + pies"
             }
           },
           "preset_mode": {
@@ -606,16 +640,48 @@
       }
     },
     "time": {
-      "charging_schedule_start_time": {"name": "Inicio del programa de carga"},
-      "charging_schedule_end_time": {"name": "Fin del programa de carga"}
+      "charging_schedule_start_time": {
+        "name": "Inicio del programa de carga"
+      },
+      "charging_schedule_end_time": {
+        "name": "Fin del programa de carga"
+      },
+      "climate_schedule_start_time": {
+        "name": "Inicio programación clima"
+      }
     },
     "select": {
-      "charging_schedule_mode": {"name": "Modo del programa de carga", "state": {"once": "Una vez", "repeat": "Recurrente"}},
-      "charging_schedule_days": {"name": "Dias del programa de carga", "state": {"daily": "Diario", "weekdays": "Dias laborables", "weekends": "Fin de semana"}}
+      "charging_schedule_mode": {
+        "name": "Modo del programa de carga",
+        "state": {
+          "once": "Una vez",
+          "repeat": "Recurrente"
+        }
+      },
+      "charging_schedule_days": {
+        "name": "Dias del programa de carga",
+        "state": {
+          "daily": "Diario",
+          "weekdays": "Dias laborables",
+          "weekends": "Fin de semana"
+        }
+      },
+      "climate_schedule_days": {
+        "name": "Días programación clima",
+        "state": {
+          "daily": "Diario",
+          "weekdays": "Dias laborables",
+          "weekends": "Fin de semana"
+        }
+      }
     },
     "switch": {
-      "charging": {"name": "Carga"},
-      "healthy_charging": {"name": "Carga saludable"},
+      "charging": {
+        "name": "Carga"
+      },
+      "healthy_charging": {
+        "name": "Carga saludable"
+      },
       "climate_control": {
         "name": "Climatizacion"
       },
@@ -630,6 +696,9 @@
       },
       "rearview_mirror_heat": {
         "name": "Calefaccion espejos"
+      },
+      "climate_schedule": {
+        "name": "Programación clima"
       }
     }
   },
@@ -658,10 +727,22 @@
     }
   },
   "services": {
-    "set_charging_schedule": {"name": "Establecer programa de carga", "description": "Update any charging schedule field while preserving the rest."},
-    "set_healthy_charging": {"name": "Establecer carga saludable", "description": "Enable or disable healthy charging."},
-    "start_charging": {"name": "Iniciar carga", "description": "Start charging the connected vehicle."},
-    "stop_charging": {"name": "Detener carga", "description": "Stop the current charging session."},
+    "set_charging_schedule": {
+      "name": "Establecer programa de carga",
+      "description": "Update any charging schedule field while preserving the rest."
+    },
+    "set_healthy_charging": {
+      "name": "Establecer carga saludable",
+      "description": "Enable or disable healthy charging."
+    },
+    "start_charging": {
+      "name": "Iniciar carga",
+      "description": "Start charging the connected vehicle."
+    },
+    "stop_charging": {
+      "name": "Detener carga",
+      "description": "Stop the current charging session."
+    },
     "set_climate": {
       "name": "Configurar climatizacion",
       "description": "Envia un comando de climatizacion con parametros. Requiere PIN.",
@@ -697,8 +778,16 @@
         "entity_id": {
           "name": "Entity ID",
           "description": "Entidad Leapmotor opcional para resolver el vehiculo de destino."
+        },
+        "air_position": {
+          "name": "Air position",
+          "description": "Air outlet: face, face_feet, feet, windshield_feet, windshield or 0-4."
         }
       }
+    },
+    "remove_climate_schedule": {
+      "name": "Eliminar programación clima",
+      "description": "Elimina una entrada de programación clima por set_id."
     }
   }
 }

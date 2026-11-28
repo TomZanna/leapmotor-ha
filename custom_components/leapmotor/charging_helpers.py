@@ -20,7 +20,43 @@ DAY_PRESETS: dict[str, tuple[int, ...]] = {
 # The cloud stores the cycle mask as Monday..Sunday flags, for example
 # "1,1,1,1,1,0,0" for weekdays. Older captures also used day-number lists,
 # so parsing accepts both forms while new writes always use the flag mask.
-_REQUIRED_PLAN_FIELDS = ("isEnable", "beginTime", "endTime", "cycles", "percent")
+CHARGE_PLAN_FIELDS_FULL = (
+    "isEnable",
+    "percent",
+    "beginTime",
+    "endTime",
+    "cycles",
+    "circulation",
+    "recharge",
+)
+# Only these fields are required to consider a plan readable. Circulation and
+# recharge are optional metadata that the cloud can omit for a valid plan.
+CHARGE_PLAN_REQUIRED_FIELDS_FULL = (
+    "isEnable",
+    "percent",
+    "beginTime",
+    "endTime",
+    "cycles",
+)
+# T03 exposes only an enable flag, a departure/start time and the cloud's
+# chargesoc value. The official app has no end time, recurrence or weekday
+# picker for this model; cmdId 190 nevertheless expects the full field set.
+CHARGE_PLAN_FIELDS_T03 = ("isEnable", "percent", "beginTime")
+
+# Per-field fallbacks ported from markoceri/leapmotor-api 0.6.0 (issue #18).
+# The cloud omits fields that are not set, so a write must never be rejected
+# just because an unchanged field is absent. Only fields the user explicitly
+# changes are authoritative; everything else keeps its value or gets the
+# documented default.
+CHARGE_PLAN_FIELD_DEFAULTS: dict[str, Any] = {
+    "isEnable": 0,
+    "percent": 100,
+    "beginTime": "00:00",
+    "endTime": "08:00",
+    "cycles": "1,2,3,4,5,6,7",
+    "circulation": 0,
+    "recharge": 0,
+}
 
 
 def _safe_int(raw: Any) -> int | None:
@@ -61,27 +97,44 @@ def merge_charging_plans(
     }
 
 
-def charging_plan_is_complete(plan: dict[str, Any]) -> bool:
-    """Return whether a plan contains the fields needed for safe writes."""
-    return bool(
-        _safe_int(plan.get("isEnable")) in (0, 1)
-        and plan.get("beginTime")
-        and plan.get("endTime")
-        and plan.get("cycles")
-        and _safe_int(plan.get("percent")) is not None
-    )
+def charging_plan_fields(car_type: object = None) -> tuple[str, ...]:
+    """Return the charging-plan fields a model exposes.
+
+    T03 only reports an enable flag, a start time and a chargesoc value. Every
+    other EU model reports the full plan. Completeness checks use this list so
+    T03 is not treated as permanently incomplete because ``endTime`` and
+    ``cycles`` are absent by design.
+    """
+    if str(car_type or "").strip().upper() == "T03":
+        return CHARGE_PLAN_FIELDS_T03
+    return CHARGE_PLAN_REQUIRED_FIELDS_FULL
 
 
-def charging_plan_missing_fields(plan: dict[str, Any]) -> list[str]:
-    """Return the required plan fields that are absent or invalid."""
+def charging_plan_is_complete(
+    plan: dict[str, Any],
+    car_type: object = None,
+) -> bool:
+    """Return whether a plan contains every field exposed by its model."""
+    return not charging_plan_missing_fields(plan, car_type)
+
+
+def charging_plan_missing_fields(
+    plan: dict[str, Any],
+    car_type: object = None,
+) -> list[str]:
+    """Return the model-specific plan fields that are absent or invalid."""
     missing: list[str] = []
-    for field in _REQUIRED_PLAN_FIELDS:
-        if field in ("isEnable", "percent"):
-            if field == "isEnable" and _safe_int(plan.get(field)) in (0, 1):
+    for field in charging_plan_fields(car_type):
+        if field == "isEnable":
+            if _safe_int(plan.get(field)) in (0, 1):
                 continue
-            if field == "percent" and _safe_int(plan.get(field)) is not None:
+        elif field == "percent":
+            if _safe_int(plan.get(field)) is not None:
                 continue
-        elif plan.get(field):
+        elif field in ("circulation", "recharge"):
+            if _safe_int(plan.get(field)) is not None:
+                continue
+        elif plan.get(field) not in (None, ""):
             continue
         missing.append(field)
     return missing
@@ -230,17 +283,59 @@ def apply_charging_plan_changes(
     return result
 
 
-def build_charging_plan_payload(plan: dict[str, Any]) -> dict[str, Any]:
-    """Build the cmdId 190 payload for a complete charging plan."""
-    if not charging_plan_is_complete(plan):
-        missing = ", ".join(charging_plan_missing_fields(plan)) or "unknown"
-        raise ValueError(f"Current charging plan is incomplete: {missing}")
-    return {
-        "chargeEnable": 1 if _safe_int(plan.get("isEnable")) else 0,
-        "chargesoc": int(_safe_int(plan.get("percent")) or 0),
-        "circulation": _safe_int(plan.get("circulation")) or 0,
-        "cycles": str(plan.get("cycles")),
-        "endtime": str(plan.get("endTime")),
-        "recharge": _safe_int(plan.get("recharge")) or 0,
-        "starttime": str(plan.get("beginTime")),
+def build_charging_plan_write(
+    plan: dict[str, Any],
+    car_type: object = None,
+) -> tuple[dict[str, Any], list[str]]:
+    """Build the cmdId 190 payload, filling genuinely missing fields.
+
+    The read-modify-write must preserve every field the cloud returned and must
+    not reject a plan just because an unchanged field is absent. This mirrors
+    markoceri/leapmotor-api 0.6.0 (issue #18) and the pre-0.7.3 behaviour that
+    owners reported working on the T03.
+
+    Returns the payload and the list of fields filled with a fallback so the
+    caller can expose ``charging_plan_defaulted_fields`` in diagnostics.
+    """
+    resolved = dict(plan)
+    defaulted: list[str] = []
+
+    for field in CHARGE_PLAN_FIELDS_FULL:
+        value = resolved.get(field)
+        if field == "percent":
+            limit = _safe_int(value)
+            if limit is None or not 1 <= limit <= 100:
+                resolved[field] = CHARGE_PLAN_FIELD_DEFAULTS[field]
+                defaulted.append(field)
+        elif field in ("isEnable", "circulation", "recharge"):
+            if _safe_int(value) is None:
+                resolved[field] = CHARGE_PLAN_FIELD_DEFAULTS[field]
+                defaulted.append(field)
+        elif value is None or value == "":
+            resolved[field] = CHARGE_PLAN_FIELD_DEFAULTS[field]
+            defaulted.append(field)
+
+    payload = {
+        "chargeEnable": 1 if _safe_int(resolved.get("isEnable")) else 0,
+        "chargesoc": int(_safe_int(resolved.get("percent")) or 0),
+        "circulation": _safe_int(resolved.get("circulation")) or 0,
+        "cycles": str(resolved.get("cycles")),
+        "endtime": str(resolved.get("endTime")),
+        "recharge": _safe_int(resolved.get("recharge")) or 0,
+        "starttime": str(resolved.get("beginTime")),
     }
+    return payload, defaulted
+
+
+def build_charging_plan_payload(
+    plan: dict[str, Any],
+    car_type: object = None,
+) -> dict[str, Any]:
+    """Return the cmdId 190 payload for a plan.
+
+    Missing unchanged fields are filled with documented defaults instead of
+    blocking the write. Input that the user explicitly changes is still
+    validated by :func:`apply_charging_plan_changes`.
+    """
+    payload, _ = build_charging_plan_write(plan, car_type)
+    return payload

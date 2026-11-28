@@ -67,6 +67,8 @@ class LeapmotorDataUpdateCoordinator(DataUpdateCoordinator[dict]):
         self._eco_update_interval = eco_update_interval or update_interval
         self._polling_mode = "normal"
         self._lock_state_overrides: dict[str, tuple[bool, float]] = {}
+        self._charging_schedule_overrides: dict[str, dict[str, Any]] = {}
+        self._charge_limit_requests: dict[str, dict[str, Any]] = {}
         self._last_remote_results: dict[str, dict[str, Any]] = {}
         self._last_abrp_results: dict[str, dict[str, Any]] = {}
         self._last_vehicle_states: dict[str, str] = {}
@@ -210,6 +212,8 @@ class LeapmotorDataUpdateCoordinator(DataUpdateCoordinator[dict]):
         }
         await self._async_push_abrp(data)
         self._apply_lock_state_overrides(data)
+        self._apply_charging_schedule_overrides(data)
+        self._apply_charge_limit_requests(data)
         self._apply_remote_results(data)
         self._apply_abrp_results(data)
         self._apply_integration_status(data)
@@ -266,6 +270,115 @@ class LeapmotorDataUpdateCoordinator(DataUpdateCoordinator[dict]):
             data = dict(self.data)
             self._apply_single_lock_override(data, vin, is_locked)
             self.async_set_updated_data(data)
+
+    def set_charging_schedule_override(
+        self,
+        vin: str,
+        *,
+        enabled: bool | None = None,
+        start_time: str | None = None,
+        ttl_seconds: int = 900,
+    ) -> None:
+        """Keep a just-written schedule state visible when the cloud lags.
+
+        Some models (T03) do not return ``isEnable`` at all. Without this the
+        switch and start-time entity would fall back to ``unknown`` right after
+        a successful command.
+        """
+        if enabled is None and start_time is None:
+            return
+        payload = {
+            "enabled": enabled,
+            "start_time": start_time,
+            "expires_at": time.time() + ttl_seconds,
+        }
+        self._charging_schedule_overrides[vin] = payload
+        if self.data:
+            data = dict(self.data)
+            self._apply_single_charging_schedule_override(data, vin, payload)
+            self.async_set_updated_data(data)
+
+    def set_charge_limit_request(self, vin: str, value: int) -> None:
+        """Remember a requested charge limit so the next poll can verify it."""
+        self._charge_limit_requests[vin] = {
+            "requested": int(value),
+            "requested_at": time.time(),
+        }
+        if self.data:
+            data = dict(self.data)
+            self._apply_charge_limit_requests(data)
+            self.async_set_updated_data(data)
+
+    def _apply_charging_schedule_overrides(self, data: dict[str, Any]) -> None:
+        """Apply non-expired optimistic schedule states to fresh data."""
+        now = time.time()
+        expired = [
+            vin
+            for vin, payload in self._charging_schedule_overrides.items()
+            if payload.get("expires_at", 0) <= now
+        ]
+        for vin in expired:
+            self._charging_schedule_overrides.pop(vin, None)
+        for vin, payload in self._charging_schedule_overrides.items():
+            self._apply_single_charging_schedule_override(data, vin, payload)
+
+    def _apply_charge_limit_requests(self, data: dict[str, Any]) -> None:
+        """Attach requested/readback/confirmed values for the charge limit."""
+        now = time.time()
+        expired = [
+            vin
+            for vin, request in self._charge_limit_requests.items()
+            if now - request.get("requested_at", now) > 3600
+        ]
+        for vin in expired:
+            self._charge_limit_requests.pop(vin, None)
+        for vin, request in self._charge_limit_requests.items():
+            vehicle_data = (data.get("vehicles") or {}).get(vin)
+            if not vehicle_data:
+                continue
+            charging = vehicle_data.setdefault("charging", {})
+            requested = request["requested"]
+            readback = charging.get("charge_limit_percent")
+            if readback is None:
+                confirmed: bool | str = "unverified"
+            else:
+                try:
+                    confirmed = int(round(float(readback))) == int(requested)
+                except (TypeError, ValueError):
+                    confirmed = "unverified"
+            charging["charge_limit_write_requested"] = requested
+            charging["charge_limit_write_readback"] = readback
+            charging["charge_limit_write_confirmed"] = confirmed
+            if confirmed is False:
+                _LOGGER.warning(
+                    "Leapmotor charge limit write for %s requested %s but the "
+                    "vehicle reports %s",
+                    vin,
+                    requested,
+                    readback,
+                )
+
+    @staticmethod
+    def _apply_single_charging_schedule_override(
+        data: dict[str, Any],
+        vin: str,
+        payload: dict[str, Any],
+    ) -> None:
+        """Apply one optimistic schedule state to a vehicle payload."""
+        vehicle_data = (data.get("vehicles") or {}).get(vin)
+        if not vehicle_data:
+            return
+        charging = vehicle_data.setdefault("charging", {})
+        if payload.get("enabled") is not None:
+            charging["charging_planned_enabled"] = (
+                1 if payload["enabled"] else 0
+            )
+            charging["charging_planned_enabled_source"] = (
+                "remote_control_confirmed"
+            )
+        if payload.get("start_time") is not None:
+            charging["charging_planned_start"] = payload["start_time"]
+            charging["charging_planned_start_source"] = "remote_control_confirmed"
 
     async def _async_remote_followup_refresh(
         self,

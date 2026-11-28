@@ -48,6 +48,7 @@ class RegionTests(unittest.IsolatedAsyncioTestCase):
             'set_healthy_charging': {'enabled': True},
             'set_climate': {'mode': 'cold'},
             'set_climate_schedule': {'start_time': '08:00'},
+            'remove_climate_schedule': {'set_id': 'synthetic'},
             'set_prepare_car_schedule': {'start_time': '08:00'},
             'send_destination': {'name': 'Synthetic', 'latitude': 0, 'longitude': 0},
         }

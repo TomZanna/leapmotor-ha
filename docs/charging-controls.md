@@ -1,27 +1,27 @@
 # Charging controls
 
 The integration exposes the charging plan through native Home Assistant
-entities. Every control is created for every EU vehicle, including T03. The
-vehicle PIN is required for writes; unsupported commands are reported as
-Home Assistant errors instead of being hidden or silently ignored.
+entities. The vehicle PIN is required for writes. Unsupported commands are
+reported as Home Assistant errors instead of being hidden or silently ignored.
 
 ## Entities
 
-| Entity | Purpose |
-|---|---|
-| `number.<vehicle>_charge_limit` | Target state of charge |
-| `switch.<vehicle>_charging` | Start or stop the current charging session |
-| `switch.<vehicle>_charging_schedule` | Enable or disable the vehicle schedule |
-| `switch.<vehicle>_healthy_charging` | Vehicle healthy-charging mode |
-| `time.<vehicle>_charging_schedule_start_time` | Schedule start time |
-| `time.<vehicle>_charging_schedule_end_time` | Schedule end time |
-| `select.<vehicle>_charging_schedule_mode` | `once` or `repeat` |
-| `select.<vehicle>_charging_schedule_days` | `daily`, `weekdays`, `weekends` |
-| `binary_sensor.<vehicle>_charging_plan_complete` | Whether all fields required for a safe write are present |
-| `sensor.<vehicle>_charging_planned_cycles` | Raw cycle mask for diagnostics |
+| Entity | T03 | Other EU models | Purpose |
+|---|---|---|---|
+| `number.<vehicle>_charge_limit` | yes | yes | Target state of charge |
+| `switch.<vehicle>_charging` | yes | yes | Start or stop the current charging session |
+| `switch.<vehicle>_charging_schedule` | yes | yes | Enable or disable the vehicle schedule |
+| `switch.<vehicle>_healthy_charging` | yes | yes | Vehicle healthy-charging mode |
+| `time.<vehicle>_charging_schedule_start_time` | yes | yes | Schedule start/departure time |
+| `time.<vehicle>_charging_schedule_end_time` | no | yes | Schedule end time |
+| `select.<vehicle>_charging_schedule_mode` | no | yes | `once` or `repeat` |
+| `select.<vehicle>_charging_schedule_days` | no | yes | `daily`, `weekdays`, `weekends` |
+| `binary_sensor.<vehicle>_charging_plan_complete` | yes | yes | Whether the model-specific fields are present |
+| `sensor.<vehicle>_charging_planned_cycles` | yes | yes | Raw cycle mask for diagnostics |
 
-Raw schedule diagnostics are also exposed as attributes on the schedule switch
-and the charge-limit number.
+The T03 app only exposes an on/off switch and a departure time. Its end-time,
+recurrence and weekday entities are not created; obsolete registry entries from
+older releases are removed. Other models keep the full plan.
 
 ## Services
 
@@ -33,6 +33,11 @@ data:
   entity_id: number.c10_charge_limit
   charge_limit_percent: 85
 ```
+
+On the T03 this command is only sent during an active charging session, because
+the observed cloud/app contract only refreshes and applies the setting around a
+charging session. Outside a session the service raises an explicit error
+instead of pretending the value was applied.
 
 ### Start or stop charging
 
@@ -78,6 +83,13 @@ data:
 `days` uses Monday=1 through Sunday=7. `cycles` accepts a raw mask for
 diagnostics and must not be combined with `days`.
 
+On the T03 only `enabled`, `soc_limit` (diagnostic escape hatch) and
+`start_time` are accepted. Passing `end_time`, `mode`, `days`, `cycles` or
+`recharge` raises a clear error.
+
+`enabled` is optional: omit it to change only the start time or the limit.
+At least one field is required.
+
 ### Healthy charging
 
 ```yaml
@@ -92,21 +104,64 @@ charging-power limit.
 
 ## Write safety
 
-- The integration reads the current plan from `config.3` and, when necessary,
-  from the `getAppointment` endpoint (cmdId 190).
+- The current plan is read from the dedicated `getAppointment` endpoint
+  (cmdId 190), which is authoritative for schedule fields. Vehicle status
+  (`config.3` or the flat T03 named fields) is only a per-field fallback,
+  because it can omit fields or keep a placeholder `00:00`.
 - Fields that are not supplied by the user are preserved.
-- A write is rejected when the resulting plan is incomplete; the missing field
-  names are included in the error.
+- A missing unchanged field no longer blocks the write. It is filled with the
+  documented cloud default and reported in
+  `charging_plan_defaulted_fields`:
+
+  | Field | Fallback |
+  |---|---|
+  | `starttime` | `00:00` |
+  | `endtime` | `08:00` |
+  | `cycles` | `1,2,3,4,5,6,7` |
+  | `chargeEnable` | `0` |
+  | `circulation` | `0` |
+  | `recharge` | `0` |
+  | `chargesoc` | `100` (only when the current value is absent) |
+
+  This matches the verified behaviour of
+  [`markoceri/leapmotor-api` 0.6.0](https://github.com/markoceri/leapmotor-api)
+  (its issue #18) and the pre-0.7.3 behaviour owners reported working on T03.
 - `leapmotor.start_charging` and `leapmotor.stop_charging` use cmdId 193.
 - `leapmotor.set_healthy_charging` uses cmdId 480.
 - `leapmotor.set_charging_schedule` uses cmdId 190.
 
-## T03 and unverified commands
+## State readback
 
-T03 currently accepts the same controls so that the owner can test which
-commands are blocked by the vehicle and which depend on on-board settings.
-A cloud-accepted command does not prove that the car applied it. Use the
-entity state and diagnostics after each test.
+- `charging_plan_source` reports `appointment_190`, `config_3` or
+  `named_status`.
+- `charging_plan_complete` and `charging_plan_missing_fields` use the
+  model-specific field set: T03 requires enable, chargesoc and start time;
+  other models require enable, chargesoc, start, end and cycles.
+- `charging_plan_defaulted_fields` on the charge-limit number and schedule
+  switch lists the fields filled with a fallback during the last write.
+- After a successful schedule write, an optimistic override keeps the switch
+  and start-time entity from falling back to `unknown` while the cloud catches
+  up. Its source is `remote_control_confirmed`.
+
+## Charge-limit verification
+
+After a charge-limit write the coordinator compares the next readback with the
+requested value and exposes:
+
+- `charge_limit_write_requested`
+- `charge_limit_write_readback`
+- `charge_limit_write_confirmed` (`true`, `false` or `unverified`)
+
+A mismatch is logged as a warning. It is not retried automatically, because a
+T03 readback can be stale or a default even after a successful command.
+
+## Contract tests
+
+`tests/fixtures/leapmotor_api/contract.json` pins the payload shapes from
+`markoceri/leapmotor-api` 0.6.0. `tests/test_contract_leapmotor_api.py` asserts
+that the local cmdId 190 payloads match those fixtures. The upstream package is
+**not** a runtime or test dependency; the fixture is checked in and the tests
+run offline.
 
 ## Charging power limit
 
@@ -114,10 +169,3 @@ There is no verified cloud command for an adjustable AC charging-power limit.
 `healthy_charging` (cmdId 480) is a battery-health mode, not a 2 kW / 3 kW
 power limit. Use the wallbox/EVSE for real power control until an official app
 capture confirms a vehicle-side payload.
-
-## Schedule mode and cycle mask
-
-`circulation=0` is treated as a one-off schedule and `circulation=1` as a
-recurring schedule. New writes use a Monday..Sunday cycle flag mask, for
-example `1,1,1,1,1,0,0` for weekdays. Existing raw values are preserved when
-the format is not recognised. The raw values remain available in diagnostics.

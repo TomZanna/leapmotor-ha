@@ -101,13 +101,38 @@
   "config_subentries": {
     "vehicle": {
       "entry_type": "Voertuig",
-      "initiate_flow": {"user": "Voertuig toevoegen"},
-      "step": {
-        "user": {"title": "Voertuig selecteren", "data": {"vin": "Voertuig"}},
-        "vehicle": {"title": "Voertuig configureren", "description": "De pincode en het ABRP-token gelden alleen voor dit voertuig.", "data": {"operation_password": "Pincode voertuig (optioneel, voor bediening)", "abrp_enabled": "ABRP-livegegevens inschakelen", "abrp_token": "ABRP Generic-token"}},
-        "reconfigure": {"title": "{vehicle} configureren", "description": "Wijzig de pincode en het ABRP-token alleen voor dit voertuig.", "data": {"operation_password": "Pincode voertuig (optioneel, voor bediening)", "abrp_enabled": "ABRP-livegegevens inschakelen", "abrp_token": "ABRP Generic-token"}}
+      "initiate_flow": {
+        "user": "Voertuig toevoegen"
       },
-      "abort": {"all_vehicles_configured": "Alle voertuigen van dit account zijn al geconfigureerd."}
+      "step": {
+        "user": {
+          "title": "Voertuig selecteren",
+          "data": {
+            "vin": "Voertuig"
+          }
+        },
+        "vehicle": {
+          "title": "Voertuig configureren",
+          "description": "De pincode en het ABRP-token gelden alleen voor dit voertuig.",
+          "data": {
+            "operation_password": "Pincode voertuig (optioneel, voor bediening)",
+            "abrp_enabled": "ABRP-livegegevens inschakelen",
+            "abrp_token": "ABRP Generic-token"
+          }
+        },
+        "reconfigure": {
+          "title": "{vehicle} configureren",
+          "description": "Wijzig de pincode en het ABRP-token alleen voor dit voertuig.",
+          "data": {
+            "operation_password": "Pincode voertuig (optioneel, voor bediening)",
+            "abrp_enabled": "ABRP-livegegevens inschakelen",
+            "abrp_token": "ABRP Generic-token"
+          }
+        }
+      },
+      "abort": {
+        "all_vehicles_configured": "Alle voertuigen van dit account zijn al geconfigureerd."
+      }
     }
   },
   "entity": {
@@ -139,8 +164,12 @@
       "charging_planned_end": {
         "name": "Gepland laden einde"
       },
-      "charging_planned_cycles": {"name": "Laadschemadagen (raw)"},
-      "charging_planned_recharge": {"name": "Laadschema recharge (raw)"},
+      "charging_planned_cycles": {
+        "name": "Laadschemadagen (raw)"
+      },
+      "charging_planned_recharge": {
+        "name": "Laadschema recharge (raw)"
+      },
       "charging_planned_circulation": {
         "name": "Gepland laden herhaling"
       },
@@ -368,7 +397,9 @@
       "is_charging": {
         "name": "Laden"
       },
-      "charging_plan_complete": {"name": "Laadplan compleet"},
+      "charging_plan_complete": {
+        "name": "Laadplan compleet"
+      },
       "charging_planned_weekly": {
         "name": "Wekelijks laadschema"
       },
@@ -592,8 +623,11 @@
           },
           "swing_mode": {
             "state": {
-              "face": "Voorroosters",
-              "windshield": "Voorruit"
+              "face": "Voorste ventilatie",
+              "windshield": "Voorruit",
+              "face_feet": "Voor + voeten",
+              "feet": "Voeten",
+              "windshield_feet": "Voorruit + voeten"
             }
           },
           "preset_mode": {
@@ -606,16 +640,48 @@
       }
     },
     "time": {
-      "charging_schedule_start_time": {"name": "Start laadschema"},
-      "charging_schedule_end_time": {"name": "Einde laadschema"}
+      "charging_schedule_start_time": {
+        "name": "Start laadschema"
+      },
+      "charging_schedule_end_time": {
+        "name": "Einde laadschema"
+      },
+      "climate_schedule_start_time": {
+        "name": "Start klimaatschema"
+      }
     },
     "select": {
-      "charging_schedule_mode": {"name": "Laadschemamodus", "state": {"once": "Eenmalig", "repeat": "Herhalend"}},
-      "charging_schedule_days": {"name": "Laadschemadagen", "state": {"daily": "Dagelijks", "weekdays": "Werkdagen", "weekends": "Weekend"}}
+      "charging_schedule_mode": {
+        "name": "Laadschemamodus",
+        "state": {
+          "once": "Eenmalig",
+          "repeat": "Herhalend"
+        }
+      },
+      "charging_schedule_days": {
+        "name": "Laadschemadagen",
+        "state": {
+          "daily": "Dagelijks",
+          "weekdays": "Werkdagen",
+          "weekends": "Weekend"
+        }
+      },
+      "climate_schedule_days": {
+        "name": "Dagen klimaatschema",
+        "state": {
+          "daily": "Dagelijks",
+          "weekdays": "Werkdagen",
+          "weekends": "Weekend"
+        }
+      }
     },
     "switch": {
-      "charging": {"name": "Laden"},
-      "healthy_charging": {"name": "Gezond laden"},
+      "charging": {
+        "name": "Laden"
+      },
+      "healthy_charging": {
+        "name": "Gezond laden"
+      },
       "climate_control": {
         "name": "Klimaatregeling"
       },
@@ -630,6 +696,9 @@
       },
       "rearview_mirror_heat": {
         "name": "Spiegelverwarming"
+      },
+      "climate_schedule": {
+        "name": "Klimaatschema"
       }
     }
   },
@@ -658,10 +727,22 @@
     }
   },
   "services": {
-    "set_charging_schedule": {"name": "Laadschema instellen", "description": "Update any charging schedule field while preserving the rest."},
-    "set_healthy_charging": {"name": "Gezond laden instellen", "description": "Enable or disable healthy charging."},
-    "start_charging": {"name": "Laden starten", "description": "Start charging the connected vehicle."},
-    "stop_charging": {"name": "Laden stoppen", "description": "Stop the current charging session."},
+    "set_charging_schedule": {
+      "name": "Laadschema instellen",
+      "description": "Update any charging schedule field while preserving the rest."
+    },
+    "set_healthy_charging": {
+      "name": "Gezond laden instellen",
+      "description": "Enable or disable healthy charging."
+    },
+    "start_charging": {
+      "name": "Laden starten",
+      "description": "Start charging the connected vehicle."
+    },
+    "stop_charging": {
+      "name": "Laden stoppen",
+      "description": "Stop the current charging session."
+    },
     "set_climate": {
       "name": "Klimaat instellen",
       "description": "Stuur een klimaatopdracht met parameters naar het voertuig. PIN vereist.",
@@ -697,8 +778,16 @@
         "entity_id": {
           "name": "Entiteits-ID",
           "description": "Optionele Leapmotor-entiteit om het doelvoertuig te bepalen."
+        },
+        "air_position": {
+          "name": "Air position",
+          "description": "Air outlet: face, face_feet, feet, windshield_feet, windshield or 0-4."
         }
       }
+    },
+    "remove_climate_schedule": {
+      "name": "Klimaatschema verwijderen",
+      "description": "Verwijdert een klimaatschema-item via set_id."
     }
   }
 }

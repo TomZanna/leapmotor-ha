@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from functools import partial
 from typing import Any
 
 from homeassistant.components.switch import SwitchEntity
@@ -18,6 +19,7 @@ from .charging_actions import (
     HEALTHY_CHARGING_OFF_ACTION,
     HEALTHY_CHARGING_ON_ACTION,
 )
+from .climate_helpers import climate_schedule_write_kwargs
 from .const import DOMAIN, REMOTE_CTL_AC_OFF, REMOTE_CTL_AC_ON
 from .coordinator import LeapmotorDataUpdateCoordinator
 from .entity_helpers import build_vehicle_display_name, vehicle_feature_supported
@@ -105,6 +107,10 @@ async def async_setup_entry(
         ]
         diagnostics = coordinator.data["vehicles"][vin].get("diagnostics", {})
         vehicle = coordinator.data["vehicles"][vin]["vehicle"]
+        if coordinator.data["vehicles"][vin].get("climate_schedule", {}).get(
+            "available"
+        ):
+            entities.append(LeapmotorClimateScheduleSwitch(coordinator, vin))
         if diagnostics.get("climate_on") is not None:
             entities.append(LeapmotorRemoteStateSwitch(
                 coordinator,
@@ -387,6 +393,10 @@ class LeapmotorChargingScheduleSwitch(
             "charging_schedule_days": charging.get("charging_planned_days"),
             "charging_schedule_circulation": charging.get("charging_planned_circulation"),
             "charging_schedule_recharge": charging.get("charging_planned_recharge"),
+            "charging_plan_source": charging.get("charging_plan_source"),
+            "charging_schedule_capabilities": charging.get(
+                "charging_schedule_capabilities"
+            ),
             "charging_plan_complete": charging.get("charging_plan_complete"),
             "charging_plan_missing_fields": charging.get("charging_plan_missing_fields"),
         }
@@ -430,6 +440,7 @@ class LeapmotorChargingScheduleSwitch(
             success=True,
             result=result,
         )
+        self.coordinator.set_charging_schedule_override(self.vin, enabled=enabled)
         await self.coordinator.async_request_refresh()
         self.coordinator.schedule_remote_followup_refresh(self.vin)
 
@@ -612,6 +623,135 @@ class LeapmotorRemoteStateSwitch(
             self.vin,
             self._off_action,
         )
+
+
+class LeapmotorClimateScheduleSwitch(
+    CoordinatorEntity[LeapmotorDataUpdateCoordinator],
+    SwitchEntity,
+):
+    """Enable or disable the vehicle climate schedule."""
+
+    _attr_has_entity_name = True
+    _attr_translation_key = "climate_schedule"
+    _attr_icon = "mdi:calendar-clock"
+
+    def __init__(
+        self,
+        coordinator: LeapmotorDataUpdateCoordinator,
+        vin: str,
+    ) -> None:
+        super().__init__(coordinator)
+        self.vin = vin
+        self._attr_unique_id = f"{vin}_climate_schedule"
+        vehicle = self.vehicle_data["vehicle"]
+        self._attr_suggested_object_id = _suggested_object_id(
+            vehicle,
+            english_entity_slug("switch", "climate_schedule") or "climate_schedule",
+        )
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, vin)},
+            manufacturer="Leapmotor",
+            model=vehicle.get("car_type"),
+            name=build_vehicle_display_name(vehicle),
+            serial_number=vin,
+        )
+
+    @property
+    def vehicle_data(self) -> dict[str, Any]:
+        """Return current data for this vehicle."""
+        return self.coordinator.data["vehicles"][self.vin]
+
+    @property
+    def climate_schedule(self) -> dict[str, Any]:
+        """Return the normalized climate schedule state."""
+        return self.vehicle_data.get("climate_schedule") or {}
+
+    @property
+    def available(self) -> bool:
+        """Return entity availability."""
+        return (
+            super().available
+            and self.climate_schedule.get("available") is True
+            and self.coordinator.operation_password_configured(self.vin)
+        )
+
+    @property
+    def is_on(self) -> bool | None:
+        """Return whether the climate schedule is enabled."""
+        return self.climate_schedule.get("enabled")
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Return schedule diagnostics."""
+        vehicle = self.vehicle_data["vehicle"]
+        schedule = self.climate_schedule
+        return {
+            "vin": self.vin,
+            "car_id": vehicle.get("car_id"),
+            "car_type": vehicle.get("car_type"),
+            "operation_password_configured": self.coordinator.operation_password_configured(
+                self.vin
+            ),
+            "climate_schedule_source": schedule.get("source"),
+            "climate_schedule_set_id": schedule.get("set_id"),
+            "climate_schedule_start": schedule.get("start"),
+            "climate_schedule_days": schedule.get("days"),
+            "climate_schedule_day_preset": schedule.get("day_preset"),
+            "climate_schedule_air_position": schedule.get("air_position"),
+        }
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        """Enable the climate schedule."""
+        await self._async_set_enabled(True)
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        """Disable the climate schedule."""
+        await self._async_set_enabled(False)
+
+    async def _async_set_enabled(self, enabled: bool) -> None:
+        """Write the enabled flag while preserving the current entry."""
+        if not self.coordinator.operation_password_configured(self.vin):
+            raise HomeAssistantError(
+                "Vehicle PIN is not configured. Read-only data works without a PIN, "
+                "but climate schedule changes require it."
+            )
+        schedule = self.climate_schedule
+        start_time = schedule.get("start")
+        if not start_time:
+            raise HomeAssistantError(
+                "Set the climate schedule start time before enabling or disabling it."
+            )
+        write_kwargs = climate_schedule_write_kwargs(
+            schedule.get("raw"),
+            start_time=start_time,
+            enabled=enabled,
+        )
+        try:
+            result = await self.hass.async_add_executor_job(
+                partial(
+                    self.coordinator.client.set_climate_schedule_for_source,
+                    self.vin,
+                    schedule.get("source"),
+                    **write_kwargs,
+                )
+            )
+        except Exception as exc:
+            message = format_remote_error(exc)
+            self.coordinator.record_remote_action(
+                self.vin,
+                "set_climate_schedule",
+                success=False,
+                error=message,
+            )
+            raise HomeAssistantError(message) from exc
+        self.coordinator.record_remote_action(
+            self.vin,
+            "set_climate_schedule",
+            success=True,
+            result=result,
+        )
+        await self.coordinator.async_request_refresh()
+        self.coordinator.schedule_remote_followup_refresh(self.vin)
 
 
 def _suggested_object_id(vehicle: dict[str, Any], slug: str) -> str:

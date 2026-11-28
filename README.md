@@ -58,8 +58,10 @@ Thanks to Mikado8231 for the heating fix and HA test-matrix contributions.
 add password recovery/reconfiguration, HA-local history dates, T03 daily Wh-to-kWh
 conversion, and connected-idle/EVCC B for the observed T03 wallbox pause.
 T03 charge-limit provenance and raw diagnostics help investigate remaining
-limit/SOC inconsistencies. T03 charging-plan writes and the exact daily-energy
-scope remain unverified. See the release notes for validation and limitations.
+limit/SOC inconsistencies. T03 charging-plan writes are supported through the
+same cmdId 190 path, but the limit is only sent during an active charging
+session. The exact daily-energy scope remains unverified. See the release notes
+for validation and limitations.
 
 ## September maintenance fixes
 
@@ -98,18 +100,20 @@ raw diagnostic sensor defaults.
   unlock, climate, windows, trunk, sunshade, charge limit, and send destination
   to navigation.
 - Charging schedule switch for enabling/disabling the existing schedule while
-  preserving start time, end time, recurrence, and charge limit. T03 uses the
-  same command 190 path, which has no verified effect on that model, so writes
-  may be ignored by the car. Owners report that T03 app controls appear during
-  active charging; that write path still needs a verified capture.
-  Read-only T03 charge-limit values can be stale or defaults even while charging;
-  their `reliability` attribute is `unverified` and `source` identifies the plan field.
-- Native charging controls for every model, including T03: charge-limit number,
-  immediate charge switch, schedule switch, healthy-charging switch, schedule
-  start/end time entities, one-off/repeat mode select, weekday preset select,
-  and raw plan diagnostics. T03 controls are intentionally exposed for testing;
-  an error from the cloud or vehicle is surfaced instead of hiding the control.
-  See [charging controls](docs/charging-controls.md).
+  preserving start time, end time, recurrence, and charge limit. The plan is
+  read from the dedicated `getAppointment` cmdId 190 endpoint first, so a T03
+  start time is not reset to the status placeholder `00:00`.
+- Native charging controls: charge-limit number, immediate charge switch,
+  schedule switch, healthy-charging switch, schedule start/end time entities,
+  one-off/repeat mode select, weekday preset select, and raw plan diagnostics.
+  The T03 only exposes an enable flag and a departure time, so its end-time,
+  recurrence and weekday entities are not created. Charge-limit writes on T03
+  are sent only during an active charging session and are verified on the next
+  poll. See [charging controls](docs/charging-controls.md).
+- Climate schedule entities and services for the app's climate/prepare-car
+  schedule, including a non-destructive update by `set_id` and the raw 0-4 air
+  outlet positions (`face`, `face_feet`, `feet`, `windshield_feet`,
+  `windshield`). See [climate schedule](docs/climate-schedule.md).
 - T03 wallbox pauses with the observed idle signal combination are reported as
   connected (`plugged_in`, EVCC `B`). Signal 1197 alone cannot identify DC on T03:
   its DC cable entity is unknown when that ambiguous flag is set. Before the
@@ -252,6 +256,7 @@ permissions.
 | `leapmotor.ac_off` | yes | Climate off |
 | `leapmotor.set_climate` | yes | Parameterised climate command |
 | `leapmotor.set_climate_schedule` / `leapmotor.cancel_climate_schedule` | yes | Climate pre-conditioning schedule |
+| `leapmotor.remove_climate_schedule` | yes | Remove one climate schedule entry by `set_id` |
 | `leapmotor.prepare_car` | yes | One-touch vehicle preparation |
 | `leapmotor.set_prepare_car_schedule` / `leapmotor.cancel_prepare_car_schedule` | yes | Scheduled vehicle preparation |
 | `leapmotor.quick_cool` / `leapmotor.quick_heat` | yes | Climate quick profiles |
@@ -267,28 +272,31 @@ permissions.
 `sunshade_open` / `sunshade_close` accept optional `value` from `0` to `10`.
 `set_climate` requires `mode` (`cold`, `hot`, `wind`, or `nohotcold`) and accepts optional
 `temperature` (`18` to `32`), `fan_speed` (`1` to `7`), `recirculate`,
-`windshield_defrost`, and `air_direction` (`face` or `windshield`). The two air
-directions are mutually exclusive; `air_direction` wins when it is supplied
-together with the legacy `windshield_defrost` flag.
-`set_climate_schedule` replaces all climate pre-conditioning schedules with one
-entry. `start_time` must be in the future in the vehicle/app local time; `days`
-uses the app mapping `0=Sunday` through `6=Saturday` and an empty list means a
-one-time schedule.
+`windshield_defrost`, and `air_direction` / `air_position` (`face`, `face_feet`,
+`feet`, `windshield_feet`, `windshield`, or the raw code `0`-`4`). `air_position`
+wins when both air fields are supplied.
+`set_climate_schedule` updates or appends one climate pre-conditioning entry.
+Existing entries are preserved unless `replace_all: true` is set; `set_id`
+selects the entry to update. `start_time` must be in the future in the
+vehicle/app local time; `days` uses the app mapping `0=Sunday` through
+`6=Saturday` and an empty list means a one-time schedule.
+`remove_climate_schedule` removes one entry by `set_id`.
 `prepare_car` and `set_prepare_car_schedule` use the B10-verified one-touch
 vehicle preparation command. They can combine climate, front-seat heating or
 ventilation, steering-wheel heating, mirror heating, and an optional navigation
-destination. Schedule writes replace all prepare-car schedules with one entry;
-`cancel_prepare_car_schedule` sends an empty schedule list.
+destination. Schedule writes update by `set_id` or append; `replace_all: true`
+restores the single-entry replacement behaviour and `cancel_prepare_car_schedule`
+sends an empty schedule list.
 Battery preheating is exposed as a stateful `switch` instead of a one-shot
 service/button, so it can be turned on and off from Home Assistant.
 `set_charge_limit` requires `charge_limit_percent`. `send_destination` requires
 `name`, `latitude`, and `longitude`; `address` is optional.
 
-On T03 the charge-limit number, schedule switch, schedule time entities, mode
-select, immediate-charging switch and healthy-charging switch are intentionally
-exposed for testing. Commands 190, 193 and 480 may be ignored or rejected by the
-vehicle; the integration reports the API error instead of hiding the control.
-The read-only charge limit keeps its `unverified` reliability attributes.
+On T03 only the charge-limit number, schedule switch, start time, immediate
+charging switch and healthy-charging switch are created. The charging schedule
+writes only `enabled` and `start_time`; the charge-limit write is sent only
+during an active charging session and is verified on the next poll. The
+read-only charge limit keeps its `unverified` reliability attributes.
 
 Set a one-off schedule:
 

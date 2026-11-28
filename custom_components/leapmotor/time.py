@@ -3,22 +3,29 @@
 from __future__ import annotations
 
 from datetime import time as dt_time
+from functools import partial
 from typing import Any
 
 from homeassistant.components.time import TimeEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .charging_actions import CHARGING_SCHEDULE_ACTION
 from .charging_helpers import format_schedule_time, schedule_time_value
+from .climate_helpers import (
+    climate_schedule_time,
+    climate_schedule_write_kwargs,
+    format_climate_schedule_start,
+)
 from .const import DOMAIN
 from .coordinator import LeapmotorDataUpdateCoordinator
-from .entity_helpers import build_vehicle_display_name
+from .entity_helpers import build_vehicle_display_name, vehicle_feature_supported
 from .entity_migration import english_entity_slug
-from .remote_helpers import async_execute_remote_action
+from .remote_helpers import async_execute_remote_action, format_remote_error
 
 
 async def async_setup_entry(
@@ -28,24 +35,31 @@ async def async_setup_entry(
 ) -> None:
     """Set up Leapmotor charging-schedule time entities."""
     coordinator: LeapmotorDataUpdateCoordinator = hass.data[DOMAIN][entry.entry_id]
-    for vin in coordinator.data.get("vehicles", {}):
-        async_add_entities(
-            [
-                LeapmotorChargingScheduleTime(
-                    coordinator,
-                    vin,
-                    unique_suffix="charging_schedule_start_time",
-                    translation_key="charging_schedule_start_time",
-                    field="start",
-                ),
+    for vin, vehicle_data in coordinator.data.get("vehicles", {}).items():
+        vehicle = vehicle_data["vehicle"]
+        entities: list[TimeEntity] = [
+            LeapmotorChargingScheduleTime(
+                coordinator,
+                vin,
+                unique_suffix="charging_schedule_start_time",
+                translation_key="charging_schedule_start_time",
+                field="start",
+            ),
+        ]
+        if vehicle_feature_supported(vehicle, "charging_schedule_end_time"):
+            entities.append(
                 LeapmotorChargingScheduleTime(
                     coordinator,
                     vin,
                     unique_suffix="charging_schedule_end_time",
                     translation_key="charging_schedule_end_time",
                     field="end",
-                ),
-            ],
+                )
+            )
+        if vehicle_data.get("climate_schedule", {}).get("available"):
+            entities.append(LeapmotorClimateScheduleStartTime(coordinator, vin))
+        async_add_entities(
+            entities,
             config_subentry_id=coordinator.config_subentry_id_for_vin(vin),
         )
 
@@ -145,6 +159,117 @@ class LeapmotorChargingScheduleTime(
             CHARGING_SCHEDULE_ACTION,
             kwargs,
         )
+
+
+class LeapmotorClimateScheduleStartTime(
+    CoordinatorEntity[LeapmotorDataUpdateCoordinator],
+    TimeEntity,
+):
+    """Editable start time for the primary climate schedule entry."""
+
+    _attr_has_entity_name = True
+    _attr_translation_key = "climate_schedule_start_time"
+    _attr_icon = "mdi:clock-time-four-outline"
+
+    def __init__(
+        self,
+        coordinator: LeapmotorDataUpdateCoordinator,
+        vin: str,
+    ) -> None:
+        super().__init__(coordinator)
+        self.vin = vin
+        self._attr_unique_id = f"{vin}_climate_schedule_start_time"
+        vehicle = self.vehicle_data["vehicle"]
+        self._attr_suggested_object_id = _suggested_object_id(
+            vehicle,
+            english_entity_slug("time", "climate_schedule_start_time")
+            or "climate_schedule_start_time",
+        )
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, vin)},
+            manufacturer="Leapmotor",
+            model=vehicle.get("car_type"),
+            name=build_vehicle_display_name(vehicle),
+            serial_number=vin,
+        )
+
+    @property
+    def vehicle_data(self) -> dict[str, Any]:
+        """Return current data for this vehicle."""
+        return self.coordinator.data["vehicles"][self.vin]
+
+    @property
+    def climate_schedule(self) -> dict[str, Any]:
+        """Return the normalized climate schedule state."""
+        return self.vehicle_data.get("climate_schedule") or {}
+
+    @property
+    def available(self) -> bool:
+        """Return entity availability."""
+        return (
+            super().available
+            and self.climate_schedule.get("available") is True
+            and self.coordinator.operation_password_configured(self.vin)
+        )
+
+    @property
+    def native_value(self) -> dt_time | None:
+        """Return the start time of the primary climate schedule entry."""
+        return climate_schedule_time(self.climate_schedule.get("start"))
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Return schedule diagnostics."""
+        schedule = self.climate_schedule
+        return {
+            "vin": self.vin,
+            "climate_schedule_raw_start": schedule.get("start"),
+            "climate_schedule_set_id": schedule.get("set_id"),
+            "climate_schedule_days": schedule.get("days"),
+            "climate_schedule_enabled": schedule.get("enabled"),
+        }
+
+    async def async_set_value(self, value: dt_time) -> None:
+        """Update the primary climate schedule start time."""
+        if not self.coordinator.operation_password_configured(self.vin):
+            raise HomeAssistantError(
+                "Vehicle PIN is not configured. Read-only data works without a PIN, "
+                "but climate schedule changes require it."
+            )
+        schedule = self.climate_schedule
+        raw_entry = schedule.get("raw") or {}
+        start_time = format_climate_schedule_start(value, schedule.get("start"))
+        write_kwargs = climate_schedule_write_kwargs(
+            raw_entry,
+            start_time=start_time,
+            enabled=True if not raw_entry else None,
+        )
+        try:
+            result = await self.hass.async_add_executor_job(
+                partial(
+                    self.coordinator.client.set_climate_schedule_for_source,
+                    self.vin,
+                    schedule.get("source"),
+                    **write_kwargs,
+                )
+            )
+        except Exception as exc:
+            message = format_remote_error(exc)
+            self.coordinator.record_remote_action(
+                self.vin,
+                "set_climate_schedule",
+                success=False,
+                error=message,
+            )
+            raise HomeAssistantError(message) from exc
+        self.coordinator.record_remote_action(
+            self.vin,
+            "set_climate_schedule",
+            success=True,
+            result=result,
+        )
+        await self.coordinator.async_request_refresh()
+        self.coordinator.schedule_remote_followup_refresh(self.vin)
 
 
 def _suggested_object_id(vehicle: dict[str, Any], slug: str) -> str:

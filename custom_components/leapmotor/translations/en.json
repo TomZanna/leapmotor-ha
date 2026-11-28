@@ -223,8 +223,12 @@
       "charging_planned_end": {
         "name": "Charging schedule end"
       },
-      "charging_planned_cycles": {"name": "Charging schedule days (raw)"},
-      "charging_planned_recharge": {"name": "Charging schedule recharge (raw)"},
+      "charging_planned_cycles": {
+        "name": "Charging schedule days (raw)"
+      },
+      "charging_planned_recharge": {
+        "name": "Charging schedule recharge (raw)"
+      },
       "charging_planned_circulation": {
         "name": "Charging schedule recurrence"
       },
@@ -449,7 +453,9 @@
       "is_charging": {
         "name": "Charging"
       },
-      "charging_plan_complete": {"name": "Charging plan complete"},
+      "charging_plan_complete": {
+        "name": "Charging plan complete"
+      },
       "charging_planned_weekly": {
         "name": "Weekly charging schedule"
       },
@@ -676,8 +682,11 @@
           },
           "swing_mode": {
             "state": {
-              "face": "Face / all vents",
-              "windshield": "Windshield"
+              "face": "Face vents",
+              "windshield": "Windshield",
+              "face_feet": "Face + feet",
+              "feet": "Feet",
+              "windshield_feet": "Windshield + feet"
             }
           },
           "preset_mode": {
@@ -690,16 +699,48 @@
       }
     },
     "time": {
-      "charging_schedule_start_time": {"name": "Charging schedule start"},
-      "charging_schedule_end_time": {"name": "Charging schedule end"}
+      "charging_schedule_start_time": {
+        "name": "Charging schedule start"
+      },
+      "charging_schedule_end_time": {
+        "name": "Charging schedule end"
+      },
+      "climate_schedule_start_time": {
+        "name": "Climate schedule start"
+      }
     },
     "select": {
-      "charging_schedule_mode": {"name": "Charging schedule mode", "state": {"once": "Once", "repeat": "Repeat"}},
-      "charging_schedule_days": {"name": "Charging schedule days", "state": {"daily": "Daily", "weekdays": "Weekdays", "weekends": "Weekends"}}
+      "charging_schedule_mode": {
+        "name": "Charging schedule mode",
+        "state": {
+          "once": "Once",
+          "repeat": "Repeat"
+        }
+      },
+      "charging_schedule_days": {
+        "name": "Charging schedule days",
+        "state": {
+          "daily": "Daily",
+          "weekdays": "Weekdays",
+          "weekends": "Weekends"
+        }
+      },
+      "climate_schedule_days": {
+        "name": "Climate schedule days",
+        "state": {
+          "daily": "Daily",
+          "weekdays": "Weekdays",
+          "weekends": "Weekends"
+        }
+      }
     },
     "switch": {
-      "charging": {"name": "Charging"},
-      "healthy_charging": {"name": "Healthy charging"},
+      "charging": {
+        "name": "Charging"
+      },
+      "healthy_charging": {
+        "name": "Healthy charging"
+      },
       "climate_control": {
         "name": "Climate"
       },
@@ -714,6 +755,9 @@
       },
       "rearview_mirror_heat": {
         "name": "Mirror heating"
+      },
+      "climate_schedule": {
+        "name": "Climate schedule"
       }
     }
   },
@@ -752,10 +796,22 @@
     }
   },
   "services": {
-    "set_charging_schedule": {"name": "Set charging schedule", "description": "Update any charging schedule field while preserving the rest."},
-    "set_healthy_charging": {"name": "Set healthy charging", "description": "Enable or disable healthy charging."},
-    "start_charging": {"name": "Start charging", "description": "Start charging the connected vehicle."},
-    "stop_charging": {"name": "Stop charging", "description": "Stop the current charging session."},
+    "set_charging_schedule": {
+      "name": "Set charging schedule",
+      "description": "Update any charging schedule field while preserving the rest."
+    },
+    "set_healthy_charging": {
+      "name": "Set healthy charging",
+      "description": "Enable or disable healthy charging."
+    },
+    "start_charging": {
+      "name": "Start charging",
+      "description": "Start charging the connected vehicle."
+    },
+    "stop_charging": {
+      "name": "Stop charging",
+      "description": "Stop the current charging session."
+    },
     "set_climate": {
       "name": "Set climate",
       "description": "Send a parameterised climate command to the vehicle. Requires PIN.",
@@ -791,8 +847,16 @@
         "entity_id": {
           "name": "Entity ID",
           "description": "Optional Leapmotor entity to resolve the target vehicle."
+        },
+        "air_position": {
+          "name": "Air position",
+          "description": "Air outlet: face, face_feet, feet, windshield_feet, windshield or 0-4."
         }
       }
+    },
+    "remove_climate_schedule": {
+      "name": "Remove climate schedule",
+      "description": "Remove one climate schedule entry by set_id."
     }
   }
 }

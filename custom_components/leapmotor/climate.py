@@ -25,6 +25,7 @@ from .climate_helpers import (
     fan_mode_from_values,
     hvac_mode_from_status,
     preset_mode_from_recirculation,
+    swing_mode_from_air_direction,
     swing_mode_from_windshield,
     target_temperature_from_status,
 )
@@ -178,9 +179,10 @@ class LeapmotorClimateEntity(
     @property
     def swing_mode(self) -> str | None:
         """Return the current air outlet position."""
-        return swing_mode_from_windshield(
-            self.vehicle_data["diagnostics"].get("windshield_defrosting")
-        )
+        diagnostics = self.vehicle_data["diagnostics"]
+        return swing_mode_from_air_direction(
+            diagnostics.get("climate_air_direction")
+        ) or swing_mode_from_windshield(diagnostics.get("windshield_defrosting"))
 
     @property
     def preset_mode(self) -> str | None:
@@ -208,6 +210,10 @@ class LeapmotorClimateEntity(
                 "climate_cooling_heating_mode"
             ),
             "climate_air_direction": diagnostics.get("climate_air_direction"),
+            "climate_air_direction_name": diagnostics.get(
+                "climate_air_direction_name"
+            ),
+            "raw_air_position_code": diagnostics.get("climate_air_direction"),
             "raw_ac_fan_speed_code": self.vehicle_data["status"].get(
                 "raw_ac_fan_speed_code"
             ),
@@ -290,6 +296,8 @@ class LeapmotorClimateEntity(
             preset_mode=preset_mode or self.preset_mode,
             target_temperature=self.target_temperature,
         )
+        # The service/API takes the position name; the raw code is for entities.
+        request.pop("air_position_code", None)
         await async_execute_remote_action(
             self.coordinator,
             self.vin,

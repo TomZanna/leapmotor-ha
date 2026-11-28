@@ -109,6 +109,14 @@ async def async_execute_remote_action(
         success=True,
         result=result,
     )
+    if spec.action == "set_charging_schedule" and kwargs:
+        coordinator.set_charging_schedule_override(
+            vin,
+            enabled=kwargs.get("enabled"),
+            start_time=kwargs.get("start_time"),
+        )
+    elif spec.action == "set_charge_limit" and kwargs:
+        coordinator.set_charge_limit_request(vin, kwargs["charge_limit_percent"])
     if spec.action == "lock":
         coordinator.set_lock_state_override(vin, True, ttl_seconds=15)
     elif spec.action == "unlock":

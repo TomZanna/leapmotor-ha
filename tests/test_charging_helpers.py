@@ -59,6 +59,8 @@ class PlanNormalizationTests(unittest.TestCase):
             "beginTime": "23:00",
             "endTime": "07:00",
             "cycles": "1,1,1,1,1,0,0",
+            "circulation": 1,
+            "recharge": 0,
         }
         self.assertTrue(charging.charging_plan_is_complete(complete))
         self.assertEqual(charging.charging_plan_missing_fields(complete), [])
@@ -68,6 +70,13 @@ class PlanNormalizationTests(unittest.TestCase):
             charging.charging_plan_missing_fields(incomplete),
             ["isEnable", "endTime", "cycles"],
         )
+
+    def test_t03_completeness_only_requires_its_fields(self) -> None:
+        plan = {"isEnable": 1, "percent": 100, "beginTime": "20:16"}
+        self.assertTrue(charging.charging_plan_is_complete(plan, "T03"))
+        self.assertEqual(charging.charging_plan_missing_fields(plan, "T03"), [])
+        self.assertFalse(charging.charging_plan_is_complete(plan, "B10"))
+        self.assertEqual(charging.charging_plan_fields(" t03 "), ("isEnable", "percent", "beginTime"))
 
 
 class ModeAndDaysTests(unittest.TestCase):
@@ -166,6 +175,30 @@ class PlanChangeTests(unittest.TestCase):
             },
         )
 
-    def test_incomplete_plan_cannot_be_written(self) -> None:
-        with self.assertRaisesRegex(ValueError, "incomplete"):
-            charging.build_charging_plan_payload({"percent": 80})
+    def test_incomplete_plan_uses_per_field_defaults(self) -> None:
+        payload, defaulted = charging.build_charging_plan_write(
+            {"isEnable": 1, "percent": 80, "beginTime": "20:16"}
+        )
+        self.assertEqual(
+            payload,
+            {
+                "chargeEnable": 1,
+                "chargesoc": 80,
+                "circulation": 0,
+                "cycles": "1,2,3,4,5,6,7",
+                "endtime": "08:00",
+                "recharge": 0,
+                "starttime": "20:16",
+            },
+        )
+        self.assertEqual(defaulted, ["endTime", "cycles", "circulation", "recharge"])
+
+    def test_empty_plan_uses_disabled_defaults(self) -> None:
+        payload, defaulted = charging.build_charging_plan_write({})
+        self.assertEqual(payload["chargeEnable"], 0)
+        self.assertEqual(payload["chargesoc"], 100)
+        self.assertEqual(payload["starttime"], "00:00")
+        self.assertEqual(defaulted, [
+            "isEnable", "percent", "beginTime", "endTime",
+            "cycles", "circulation", "recharge",
+        ])
