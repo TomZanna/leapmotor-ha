@@ -32,6 +32,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
+from .climate_helpers import AIR_POSITION_CODES
 from .coordinator import LeapmotorDataUpdateCoordinator
 from .entity_helpers import build_vehicle_display_name, vehicle_feature_supported
 from .entity_migration import english_entity_slug
@@ -542,6 +543,13 @@ SENSOR_DESCRIPTIONS: tuple[LeapmotorSensorEntityDescription, ...] = (
         entity_registry_enabled_default=False,
         entity_category=EntityCategory.DIAGNOSTIC,
         value_fn=lambda data: data["diagnostics"].get("climate_air_direction"),
+        extra_attrs_fn=lambda data: {
+            "position_name": data["diagnostics"].get(
+                "climate_air_direction_name"
+            ),
+            "options": list(AIR_POSITION_CODES),
+            "read_only": True,
+        },
     ),
     LeapmotorSensorEntityDescription(
         key="climate_cooling_heating_mode",

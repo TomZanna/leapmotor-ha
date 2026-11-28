@@ -238,28 +238,10 @@ set_climate:
         boolean:
     windshield_defrost:
       name: Windshield defrost
-      description: Legacy alias for air_direction=windshield. Defaults to false; air_direction wins when both are set.
+      description: Enable front windshield defrost. Defaults to false.
       example: false
       selector:
         boolean:
-    air_direction:
-      name: Air direction
-      description: Air outlet position. Defaults to face. Legacy alias of air_position.
-      example: face
-      selector:
-        select:
-          options:
-            - face
-            - face_feet
-            - feet
-            - windshield_feet
-            - windshield
-    air_position:
-      name: Air position
-      description: Air outlet position as a name or raw code 0-4 (0 face, 1 face+feet, 2 feet, 3 windshield+feet, 4 windshield).
-      example: face
-      selector:
-        text:
     vin:
       name: VIN
       description: Target VIN. Required when multiple vehicles are configured.
@@ -302,7 +284,7 @@ set_climate_schedule:
             - auto
     temperature:
       name: Temperature
-      description: Target temperature in °C, from 18 to 32. Defaults to 26.
+      description: Target temperature in °C, from 18 to 32. Omit to preserve the current scheduled value.
       example: 22
       selector:
         number:
@@ -312,7 +294,7 @@ set_climate_schedule:
           mode: box
     fan_speed:
       name: Fan speed
-      description: Fan level from 1 to 7. Defaults to 4.
+      description: Fan level from 1 to 7. Omit to preserve the current scheduled value.
       example: 4
       selector:
         number:
@@ -322,25 +304,13 @@ set_climate_schedule:
           mode: slider
     recirculate:
       name: Recirculate
-      description: Use cabin air recirculation instead of outside air. Defaults to false.
+      description: Use cabin air recirculation instead of outside air. Omit to preserve the current scheduled value.
       example: false
       selector:
         boolean:
-    windshield_defrost:
-      name: Windshield defrost
-      description: Enable front windshield defrost for the schedule. Defaults to false.
-      example: false
-      selector:
-        boolean:
-    air_position:
-      name: Air position
-      description: Air outlet position as a name or raw code 0-4 (0 face, 1 face+feet, 2 feet, 3 windshield+feet, 4 windshield).
-      example: face
-      selector:
-        text:
     days:
       name: Days
-      description: Optional repeat days where 0=Sunday through 6=Saturday. Leave empty for a one-time schedule.
+      description: Optional repeat days where 0=Sunday through 6=Saturday. Empty means a one-time schedule; omit to preserve the current days.
       example: [1, 2, 3, 4, 5]
       selector:
         select:
@@ -362,7 +332,7 @@ set_climate_schedule:
               value: "6"
     enabled:
       name: Enabled
-      description: Whether the schedule entry is active. Defaults to true.
+      description: Whether the schedule entry is active. Omit to preserve the current state.
       example: true
       selector:
         boolean:
@@ -681,12 +651,6 @@ set_prepare_car_schedule:
       example: false
       selector:
         boolean:
-    air_position:
-      name: Air position
-      description: Air outlet position as a name or raw code 0-4 (0 face, 1 face+feet, 2 feet, 3 windshield+feet, 4 windshield).
-      example: face
-      selector:
-        text:
     driver_seat:
       name: Driver seat
       description: Driver seat preparation mode. Active modes use the selected level.

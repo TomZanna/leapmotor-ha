@@ -27,7 +27,7 @@ from .charging_actions import (
     HEALTHY_CHARGING_ON_ACTION,
 )
 from .charging_helpers import validate_schedule_time
-from .climate_helpers import AIR_POSITION_CODES
+from .climate_helpers import climate_schedule_write_kwargs
 from .const import (
     CONF_ACCOUNT_P12_PASSWORD,
     CONF_ABRP_ENABLED,
@@ -87,11 +87,6 @@ SET_CLIMATE_FIELDS = vol.Schema(
         vol.Optional("fan_speed", default=3): vol.All(vol.Coerce(int), vol.Range(min=1, max=7)),
         vol.Optional("recirculate", default=False): bool,
         vol.Optional("windshield_defrost", default=False): bool,
-        vol.Optional("air_direction"): vol.In(tuple(AIR_POSITION_CODES)),
-        vol.Optional("air_position"): vol.Any(
-            vol.In(tuple(AIR_POSITION_CODES)),
-            vol.All(vol.Coerce(int), vol.Range(min=0, max=4)),
-        ),
         vol.Optional("vin"): str,
         vol.Optional("entity_id"): str,
     }
@@ -179,18 +174,13 @@ def _prepare_car_kwargs(data: dict[str, object]) -> dict[str, object]:
 SET_CLIMATE_SCHEDULE_FIELDS = vol.Schema(
     {
         vol.Required("start_time"): vol.All(str, vol.Length(min=1)),
-        vol.Optional("mode", default="nohotcold"): vol.In(("cold", "hot", "nohotcold")),
-        vol.Optional("operate", default="manual"): vol.In(("manual", "auto")),
-        vol.Optional("temperature", default=26): vol.All(vol.Coerce(int), vol.Range(min=18, max=32)),
-        vol.Optional("fan_speed", default=4): vol.All(vol.Coerce(int), vol.Range(min=1, max=7)),
-        vol.Optional("recirculate", default=False): bool,
-        vol.Optional("windshield_defrost", default=False): bool,
-        vol.Optional("air_position"): vol.Any(
-            vol.In(tuple(AIR_POSITION_CODES)),
-            vol.All(vol.Coerce(int), vol.Range(min=0, max=4)),
-        ),
-        vol.Optional("days", default=[]): _schedule_days,
-        vol.Optional("enabled", default=True): bool,
+        vol.Optional("mode"): vol.In(("cold", "hot", "nohotcold")),
+        vol.Optional("operate"): vol.In(("manual", "auto")),
+        vol.Optional("temperature"): vol.All(vol.Coerce(int), vol.Range(min=18, max=32)),
+        vol.Optional("fan_speed"): vol.All(vol.Coerce(int), vol.Range(min=1, max=7)),
+        vol.Optional("recirculate"): bool,
+        vol.Optional("days"): _schedule_days,
+        vol.Optional("enabled"): bool,
         vol.Optional("set_id"): str,
         vol.Optional("replace_all", default=False): bool,
         vol.Optional("vin"): str,
@@ -214,10 +204,6 @@ PREPARE_CAR_BASE_FIELDS = {
     vol.Optional("fan_speed", default=7): vol.All(vol.Coerce(int), vol.Range(min=1, max=7)),
     vol.Optional("recirculate", default=True): bool,
     vol.Optional("windshield_defrost", default=False): bool,
-    vol.Optional("air_position"): vol.Any(
-        vol.In(tuple(AIR_POSITION_CODES)),
-        vol.All(vol.Coerce(int), vol.Range(min=0, max=4)),
-    ),
     vol.Optional("driver_seat", default="off"): vol.In(("off", "heat", "ventilation")),
     vol.Optional("driver_seat_level", default=3): vol.All(vol.Coerce(int), vol.Range(min=1, max=3)),
     vol.Optional("passenger_seat", default="off"): vol.In(("off", "heat", "ventilation")),
@@ -237,8 +223,8 @@ PREPARE_CAR_FIELDS = vol.Schema(PREPARE_CAR_BASE_FIELDS)
 PREPARE_CAR_SCHEDULE_FIELDS = vol.Schema(
     {
         vol.Required("start_time"): vol.All(str, vol.Length(min=1)),
-        vol.Optional("days", default=[]): _schedule_days,
-        vol.Optional("enabled", default=True): bool,
+        vol.Optional("days"): _schedule_days,
+        vol.Optional("enabled"): bool,
         vol.Optional("set_id"): str,
         vol.Optional("replace_all", default=False): bool,
         **PREPARE_CAR_BASE_FIELDS,
@@ -264,7 +250,7 @@ SET_CLIMATE_SCHEDULE_ACTION = RemoteActionSpec(
     action="set_climate_schedule",
     translation_key="set_climate_schedule",
     icon="mdi:calendar-clock",
-    method_name="set_climate_schedule",
+    method_name="set_climate_schedule_for_source",
     service_name="set_climate_schedule",
 )
 
@@ -820,10 +806,6 @@ async def _async_register_services(hass: HomeAssistant) -> None:
             "recirculate": call.data["recirculate"],
             "windshield_defrost": call.data["windshield_defrost"],
         }
-        if call.data.get("air_direction") is not None:
-            kwargs["air_direction"] = call.data["air_direction"]
-        if call.data.get("air_position") is not None:
-            kwargs["air_position"] = call.data["air_position"]
         await async_execute_remote_action(coordinator, target_vin, SET_CLIMATE_ACTION, kwargs)
 
     async def handle_set_climate_schedule(call: ServiceCall) -> None:
@@ -854,21 +836,35 @@ async def _async_register_services(hass: HomeAssistant) -> None:
                 "No matching Leapmotor vehicle found. Specify a VIN if multiple vehicles are configured."
             )
 
-        kwargs = {
-            "start_time": call.data["start_time"],
-            "mode": call.data["mode"],
-            "operate": call.data["operate"],
-            "temperature": call.data["temperature"],
-            "fan_speed": call.data["fan_speed"],
-            "recirculate": call.data["recirculate"],
-            "windshield_defrost": call.data["windshield_defrost"],
-            "days": call.data["days"],
-            "enabled": call.data["enabled"],
-            "set_id": call.data.get("set_id"),
-            "replace_all": call.data.get("replace_all", False),
+        vehicle_data = (coordinator.data.get("vehicles") or {}).get(target_vin) or {}
+        schedule = vehicle_data.get("climate_schedule") or {}
+        overrides = {
+            key: call.data[key]
+            for key in (
+                "mode",
+                "operate",
+                "temperature",
+                "fan_speed",
+                "recirculate",
+                "days",
+                "enabled",
+            )
+            if key in call.data
         }
-        if call.data.get("air_position") is not None:
-            kwargs["air_position"] = call.data["air_position"]
+        kwargs = climate_schedule_write_kwargs(
+            schedule.get("raw"),
+            start_time=call.data["start_time"],
+            **overrides,
+        )
+        if "enabled" not in overrides and not schedule.get("raw"):
+            kwargs["enabled"] = True
+        if kwargs.get("air_position") is None:
+            kwargs["air_position"] = (vehicle_data.get("diagnostics") or {}).get(
+                "climate_air_direction"
+            )
+        kwargs["set_id"] = call.data.get("set_id") or schedule.get("set_id")
+        kwargs["replace_all"] = call.data.get("replace_all", False)
+        kwargs["source"] = schedule.get("source")
         await async_execute_remote_action(
             coordinator,
             target_vin,
@@ -898,16 +894,16 @@ async def _async_register_services(hass: HomeAssistant) -> None:
 
     async def handle_set_prepare_car_schedule(call: ServiceCall) -> None:
         coordinator, target_vin = resolve_call_target(call)
+        vehicle_data = (coordinator.data.get("vehicles") or {}).get(target_vin) or {}
+        schedule = vehicle_data.get("climate_schedule") or {}
         kwargs = {
             "start_time": call.data["start_time"],
-            "days": call.data["days"],
-            "enabled": call.data["enabled"],
+            "days": call.data.get("days", schedule.get("days")),
+            "enabled": call.data.get("enabled", schedule.get("enabled")),
             "set_id": call.data.get("set_id"),
             "replace_all": call.data.get("replace_all", False),
             **_prepare_car_kwargs(call.data),
         }
-        if call.data.get("air_position") is not None:
-            kwargs["air_position"] = call.data["air_position"]
         await async_execute_remote_action(
             coordinator,
             target_vin,

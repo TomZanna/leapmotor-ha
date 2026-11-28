@@ -43,6 +43,7 @@ SWING_MODES = tuple(AIR_POSITION_CODES)
 # Climate schedules use the app mapping 0=Sunday .. 6=Saturday. This is
 # intentionally different from the charging plan, which uses Monday=1..Sunday=7.
 CLIMATE_SCHEDULE_DAY_PRESETS: dict[str, tuple[int, ...]] = {
+    "once": (),
     "daily": (0, 1, 2, 3, 4, 5, 6),
     "weekdays": (1, 2, 3, 4, 5),
     "weekends": (0, 6),
@@ -206,13 +207,33 @@ def normalize_climate_schedule_days(days: Any) -> list[int]:
 
 def climate_schedule_day_preset(days: Any) -> str | None:
     """Return the matching weekday preset, or None for custom days."""
-    selected = set(normalize_climate_schedule_days(days))
-    if not selected:
-        return None
+    normalized = normalize_climate_schedule_days(days)
+    if not normalized:
+        return "once"
+    selected = set(normalized)
     for name, preset in CLIMATE_SCHEDULE_DAY_PRESETS.items():
-        if selected == set(preset):
+        if name != "once" and selected == set(preset):
             return name
     return None
+
+
+def _climate_air_condition(entry: Any) -> dict[str, Any]:
+    """Return the nested prepare-car air-condition block, if present."""
+    current = entry if isinstance(entry, dict) else {}
+    air_condition = current.get("datacontent", {})
+    if not isinstance(air_condition, dict):
+        air_condition = {}
+    air_condition = air_condition.get("air_condition", {})
+    return air_condition if isinstance(air_condition, dict) else {}
+
+
+def climate_schedule_field(entry: Any, key: str, default: Any = None) -> Any:
+    """Read a top-level or nested schedule field without inventing values."""
+    current = entry if isinstance(entry, dict) else {}
+    value = current.get(key)
+    if value in (None, ""):
+        value = _climate_air_condition(entry).get(key)
+    return default if value in (None, "") else value
 
 
 def climate_schedule_state(entries: Any) -> dict[str, Any]:
@@ -220,20 +241,13 @@ def climate_schedule_state(entries: Any) -> dict[str, Any]:
     entry = entries[0] if isinstance(entries, list) and entries else {}
     if not isinstance(entry, dict):
         entry = {}
-    air_condition = entry.get("datacontent", {})
-    if not isinstance(air_condition, dict):
-        air_condition = {}
-    air_condition = air_condition.get("air_condition", {})
-    if not isinstance(air_condition, dict):
-        air_condition = {}
     raw_enabled = entry.get("on", entry.get("enable"))
     if raw_enabled is None:
         enabled = None
     else:
         enabled = str(raw_enabled).strip().lower() in ("1", "true", "on")
     days = normalize_climate_schedule_days(entry.get("days"))
-    raw_code = entry.get("wshld", air_condition.get("wshld"))
-    code = air_position_code(raw_code)
+    code = air_position_code(climate_schedule_field(entry, "wshld"))
     return {
         "available": bool(entry),
         "set_id": entry.get("set_id"),
@@ -241,6 +255,9 @@ def climate_schedule_state(entries: Any) -> dict[str, Any]:
         "start": entry.get("start_time"),
         "days": days,
         "day_preset": climate_schedule_day_preset(days),
+        "temperature": int(climate_schedule_field(entry, "temperature", 26)),
+        "fan_speed": int(climate_schedule_field(entry, "windlevel", 4)),
+        "mode": climate_schedule_field(entry, "mode", "nohotcold"),
         "air_position": AIR_POSITION_NAMES.get(code) if code is not None else None,
         "air_position_code": code,
         "entry": entry,
@@ -253,35 +270,61 @@ def climate_schedule_write_kwargs(
     start_time: str,
     enabled: bool | None = None,
     days: Any = None,
+    temperature: int | None = None,
+    fan_speed: int | None = None,
+    mode: str | None = None,
+    operate: str | None = None,
+    recirculate: bool | None = None,
+    air_position: str | int | None = None,
 ) -> dict[str, Any]:
     """Build climate/prepare-car schedule kwargs from an existing entry."""
     current = entry if isinstance(entry, dict) else {}
-    air_condition = current.get("datacontent", {})
-    if not isinstance(air_condition, dict):
-        air_condition = {}
-    air_condition = air_condition.get("air_condition", {})
-    if not isinstance(air_condition, dict):
-        air_condition = {}
     raw_enabled = current.get("on", current.get("enable"))
     if enabled is None:
         enabled = str(raw_enabled).strip().lower() in ("1", "true", "on")
+    resolved_temperature = (
+        temperature
+        if temperature is not None
+        else int(climate_schedule_field(current, "temperature", 26))
+    )
+    resolved_fan = (
+        fan_speed
+        if fan_speed is not None
+        else int(climate_schedule_field(current, "windlevel", 4))
+    )
+    resolved_mode = (
+        mode
+        if mode is not None
+        else str(climate_schedule_field(current, "mode", "nohotcold"))
+    )
+    resolved_operate = (
+        operate
+        if operate is not None
+        else str(climate_schedule_field(current, "operate", "manual"))
+    )
+    resolved_recirculate = (
+        recirculate
+        if recirculate is not None
+        else str(climate_schedule_field(current, "circle", "out")).strip().lower()
+        == "in"
+    )
+    resolved_days = normalize_climate_schedule_days(
+        days if days is not None else climate_schedule_field(current, "days", [])
+    )
+    resolved_air_position = (
+        air_position
+        if air_position is not None
+        else air_position_code(climate_schedule_field(current, "wshld"))
+    )
     return {
         "start_time": start_time,
-        "mode": current.get("mode") or air_condition.get("mode") or "nohotcold",
-        "operate": current.get("operate") or air_condition.get("operate") or "manual",
-        "temperature": int(
-            current.get("temperature") or air_condition.get("temperature") or 26
-        ),
-        "fan_speed": int(current.get("windlevel") or air_condition.get("windlevel") or 4),
-        "recirculate": str(
-            current.get("circle") or air_condition.get("circle") or "out"
-        ).strip().lower() == "in",
-        "air_position": air_position_code(
-            current.get("wshld", air_condition.get("wshld"))
-        ),
-        "days": normalize_climate_schedule_days(
-            days if days is not None else current.get("days")
-        ),
+        "mode": resolved_mode,
+        "operate": resolved_operate,
+        "temperature": resolved_temperature,
+        "fan_speed": resolved_fan,
+        "recirculate": resolved_recirculate,
+        "air_position": resolved_air_position,
+        "days": resolved_days,
         "enabled": bool(enabled),
         "set_id": current.get("set_id"),
     }

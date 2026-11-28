@@ -33,7 +33,7 @@ class ClimateScheduleHelperTests(unittest.TestCase):
         self.assertEqual(climate.climate_schedule_day_preset([1, 2, 3, 4, 5]), "weekdays")
         self.assertEqual(climate.climate_schedule_day_preset([0, 6]), "weekends")
         self.assertIsNone(climate.climate_schedule_day_preset([3, 4]))
-        self.assertIsNone(climate.climate_schedule_day_preset([]))
+        self.assertEqual(climate.climate_schedule_day_preset([]), "once")
 
     def test_time_parsing_and_formatting(self) -> None:
         self.assertEqual(
@@ -78,6 +78,65 @@ class ClimateScheduleHelperTests(unittest.TestCase):
         self.assertFalse(kwargs["enabled"])
         self.assertTrue(kwargs["recirculate"])
         self.assertEqual(kwargs["mode"], "hot")
+
+    def test_nested_prepare_car_entry_exposes_scheduled_climate(self) -> None:
+        entry = {
+            "set_id": "p",
+            "enable": True,
+            "start_time": "2026-12-01 07:30:00",
+            "days": [0],
+            "datacontent": {
+                "air_condition": {
+                    "mode": "hot",
+                    "temperature": "24",
+                    "windlevel": "5",
+                    "circle": "in",
+                    "wshld": "2",
+                }
+            },
+        }
+        state = climate.climate_schedule_state([entry])
+        self.assertEqual(state["mode"], "hot")
+        self.assertEqual(state["temperature"], 24)
+        self.assertEqual(state["fan_speed"], 5)
+        self.assertEqual(state["day_preset"], None)
+        self.assertTrue(state["enabled"])
+
+    def test_write_kwargs_support_single_field_overrides(self) -> None:
+        entry = {
+            "set_id": "abc",
+            "on": "1",
+            "start_time": "2026-12-01 07:30:00",
+            "days": [3, 4],
+            "temperature": "22",
+            "windlevel": "3",
+            "mode": "cold",
+            "circle": "out",
+        }
+        self.assertEqual(
+            climate.climate_schedule_write_kwargs(
+                entry, start_time="2026-12-02 08:00:00", temperature=28
+            )["temperature"],
+            28,
+        )
+        self.assertEqual(
+            climate.climate_schedule_write_kwargs(
+                entry, start_time="2026-12-02 08:00:00", fan_speed=6
+            )["fan_speed"],
+            6,
+        )
+        self.assertEqual(
+            climate.climate_schedule_write_kwargs(
+                entry, start_time="2026-12-02 08:00:00", mode="hot"
+            )["mode"],
+            "hot",
+        )
+        preserved = climate.climate_schedule_write_kwargs(
+            entry, start_time="2026-12-02 08:00:00"
+        )
+        self.assertEqual(preserved["temperature"], 22)
+        self.assertEqual(preserved["fan_speed"], 3)
+        self.assertEqual(preserved["mode"], "cold")
 
 
 class ClimateScheduleWriteTests(unittest.TestCase):

@@ -147,7 +147,7 @@ class SetClimateTests(unittest.TestCase):
         self.assertEqual(payload["position"], "wshld")
         self.assertEqual(payload["wshld"], "4")
 
-    def test_feet_direction_is_now_supported(self) -> None:
+    def test_internal_payload_accepts_feet_position(self) -> None:
         self.client.set_climate(
             "SYNTHETIC",
             mode="cold",

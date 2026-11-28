@@ -20,7 +20,6 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from .climate_helpers import (
     FAN_MODES,
     PRESET_MODES,
-    SWING_MODES,
     build_climate_request,
     fan_mode_from_values,
     hvac_mode_from_status,
@@ -94,12 +93,10 @@ class LeapmotorClimateEntity(
         HVACMode.FAN_ONLY,
     ]
     _attr_fan_modes = list(FAN_MODES)
-    _attr_swing_modes = list(SWING_MODES)
     _attr_preset_modes = list(PRESET_MODES)
     _attr_supported_features = (
         ClimateEntityFeature.TARGET_TEMPERATURE
         | ClimateEntityFeature.FAN_MODE
-        | ClimateEntityFeature.SWING_MODE
         | ClimateEntityFeature.PRESET_MODE
         | ClimateEntityFeature.TURN_ON
         | ClimateEntityFeature.TURN_OFF
@@ -243,14 +240,6 @@ class LeapmotorClimateEntity(
             raise HomeAssistantError(f"Unsupported Leapmotor fan mode: {fan_mode}")
         await self._async_apply_climate(fan_mode=fan_mode)
 
-    async def async_set_swing_mode(self, swing_mode: str) -> None:
-        """Set the air outlet position."""
-        if swing_mode not in SWING_MODES:
-            raise HomeAssistantError(
-                f"Unsupported Leapmotor air direction: {swing_mode}"
-            )
-        await self._async_apply_climate(swing_mode=swing_mode)
-
     async def async_set_preset_mode(self, preset_mode: str) -> None:
         """Set the air-source preset."""
         if preset_mode not in PRESET_MODES:
@@ -281,7 +270,6 @@ class LeapmotorClimateEntity(
         hvac_mode: str | None = None,
         temperature: float | None = None,
         fan_mode: str | None = None,
-        swing_mode: str | None = None,
         preset_mode: str | None = None,
     ) -> None:
         """Send one full climate command while preserving unspecified settings."""
@@ -292,7 +280,9 @@ class LeapmotorClimateEntity(
                 temperature if temperature is not None else self.target_temperature
             ),
             fan_mode=fan_mode or self.fan_mode,
-            swing_mode=swing_mode or self.swing_mode,
+            # Swing mode is read-only: echo the current position so an
+            # immediate command does not change it.
+            swing_mode=self.swing_mode,
             preset_mode=preset_mode or self.preset_mode,
             target_temperature=self.target_temperature,
         )

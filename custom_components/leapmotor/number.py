@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import partial
 from typing import Any
 
 from homeassistant.components.number import NumberDeviceClass, NumberEntity, NumberMode
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import PERCENTAGE
+from homeassistant.const import PERCENTAGE, UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.device_registry import DeviceInfo
@@ -15,6 +16,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
+from .climate_helpers import climate_schedule_write_kwargs
 from .coordinator import LeapmotorDataUpdateCoordinator
 from .entity_helpers import build_vehicle_display_name, vehicle_feature_supported
 from .entity_migration import english_entity_slug
@@ -81,6 +83,8 @@ async def async_setup_entry(
         entities: list[NumberEntity] = [
             LeapmotorChargeLimitNumber(coordinator, vin),
         ]
+        if vehicle_data.get("climate_schedule", {}).get("available"):
+            entities.append(LeapmotorClimateScheduleTemperature(coordinator, vin))
         diagnostics = vehicle_data.get("diagnostics", {})
         vehicle = vehicle_data["vehicle"]
         for description in SEAT_COMFORT_NUMBERS:
@@ -232,6 +236,134 @@ class LeapmotorChargeLimitNumber(
             result=result,
         )
         self.coordinator.set_charge_limit_request(self.vin, charge_limit_percent)
+        await self.coordinator.async_request_refresh()
+        self.coordinator.schedule_remote_followup_refresh(self.vin)
+
+
+class LeapmotorClimateScheduleTemperature(
+    CoordinatorEntity[LeapmotorDataUpdateCoordinator],
+    NumberEntity,
+):
+    """Editable target temperature for the primary climate schedule entry."""
+
+    _attr_has_entity_name = True
+    _attr_translation_key = "climate_schedule_temperature"
+    _attr_native_min_value = 18
+    _attr_native_max_value = 32
+    _attr_native_step = 1
+    _attr_native_unit_of_measurement = UnitOfTemperature.CELSIUS
+    _attr_device_class = NumberDeviceClass.TEMPERATURE
+    _attr_mode = NumberMode.SLIDER
+    _attr_icon = "mdi:thermometer"
+
+    def __init__(
+        self,
+        coordinator: LeapmotorDataUpdateCoordinator,
+        vin: str,
+    ) -> None:
+        super().__init__(coordinator)
+        self.vin = vin
+        self._attr_unique_id = f"{vin}_climate_schedule_temperature"
+        vehicle = self.vehicle_data["vehicle"]
+        self._attr_suggested_object_id = _suggested_object_id(
+            vehicle,
+            english_entity_slug("number", "climate_schedule_temperature")
+            or "climate_schedule_temperature",
+        )
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, vin)},
+            manufacturer="Leapmotor",
+            model=vehicle.get("car_type"),
+            name=build_vehicle_display_name(vehicle),
+            serial_number=vin,
+        )
+
+    @property
+    def vehicle_data(self) -> dict[str, Any]:
+        """Return current data for this vehicle."""
+        return self.coordinator.data["vehicles"][self.vin]
+
+    @property
+    def climate_schedule(self) -> dict[str, Any]:
+        """Return the normalized climate schedule state."""
+        return self.vehicle_data.get("climate_schedule") or {}
+
+    @property
+    def available(self) -> bool:
+        """Return entity availability."""
+        return (
+            super().available
+            and self.climate_schedule.get("available") is True
+            and self.coordinator.operation_password_configured(self.vin)
+        )
+
+    @property
+    def native_value(self) -> int | None:
+        """Return the scheduled target temperature."""
+        value = self.climate_schedule.get("temperature")
+        if value is None:
+            return None
+        try:
+            return int(round(float(value)))
+        except (TypeError, ValueError):
+            return None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Return schedule diagnostics."""
+        schedule = self.climate_schedule
+        return {
+            "vin": self.vin,
+            "climate_schedule_set_id": schedule.get("set_id"),
+            "climate_schedule_start": schedule.get("start"),
+            "climate_schedule_mode": schedule.get("mode"),
+            "climate_schedule_fan_speed": schedule.get("fan_speed"),
+            "climate_schedule_air_position": schedule.get("air_position"),
+        }
+
+    async def async_set_native_value(self, value: float) -> None:
+        """Set the scheduled target temperature only."""
+        if not self.coordinator.operation_password_configured(self.vin):
+            raise HomeAssistantError(
+                "Vehicle PIN is not configured. Read-only data works without a PIN, "
+                "but climate schedule changes require it."
+            )
+        schedule = self.climate_schedule
+        start_time = schedule.get("start")
+        if not start_time:
+            raise HomeAssistantError(
+                "Set the climate schedule start time before changing its temperature."
+            )
+        temperature = max(18, min(32, int(round(value))))
+        write_kwargs = climate_schedule_write_kwargs(
+            schedule.get("raw"),
+            start_time=start_time,
+            temperature=temperature,
+        )
+        try:
+            result = await self.hass.async_add_executor_job(
+                partial(
+                    self.coordinator.client.set_climate_schedule_for_source,
+                    self.vin,
+                    schedule.get("source"),
+                    **write_kwargs,
+                )
+            )
+        except Exception as exc:
+            message = format_remote_error(exc)
+            self.coordinator.record_remote_action(
+                self.vin,
+                "set_climate_schedule",
+                success=False,
+                error=message,
+            )
+            raise HomeAssistantError(message) from exc
+        self.coordinator.record_remote_action(
+            self.vin,
+            "set_climate_schedule",
+            success=True,
+            result=result,
+        )
         await self.coordinator.async_request_refresh()
         self.coordinator.schedule_remote_followup_refresh(self.vin)
 

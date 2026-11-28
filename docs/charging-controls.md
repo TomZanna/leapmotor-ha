@@ -15,7 +15,7 @@ reported as Home Assistant errors instead of being hidden or silently ignored.
 | `time.<vehicle>_charging_schedule_start_time` | yes | yes | Schedule start/departure time |
 | `time.<vehicle>_charging_schedule_end_time` | no | yes | Schedule end time |
 | `select.<vehicle>_charging_schedule_mode` | no | yes | `once` or `repeat` |
-| `select.<vehicle>_charging_schedule_days` | no | yes | `daily`, `weekdays`, `weekends` |
+| `select.<vehicle>_charging_schedule_days` | no | yes | `once`, `daily`, `weekdays`, `weekends` |
 | `binary_sensor.<vehicle>_charging_plan_complete` | yes | yes | Whether the model-specific fields are present |
 | `sensor.<vehicle>_charging_planned_cycles` | yes | yes | Raw cycle mask for diagnostics |
 
@@ -82,6 +82,10 @@ data:
 
 `days` uses Monday=1 through Sunday=7. `cycles` accepts a raw mask for
 diagnostics and must not be combined with `days`.
+
+`once` (or `days: []`) means a one-off schedule and sets `circulation=0`.
+Selected weekdays mean a recurring schedule and set `circulation=1`; an explicit
+`mode` always wins. If `days` is omitted, the current cycle mask is preserved.
 
 On the T03 only `enabled`, `soc_limit` (diagnostic escape hatch) and
 `start_time` are accepted. Passing `end_time`, `mode`, `days`, `cycles` or

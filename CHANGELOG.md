@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.8.0b9 - 2026-11-28
+
+- Treat an empty weekday selection as a one-shot schedule for both charging
+  and climate: `once` is now a select option, `days: []` sets
+  `circulation=0` for charging, and selected weekdays infer `circulation=1`
+  unless an explicit mode is supplied.
+- Split the scheduled climate from the immediate climate: add
+  `number.<vehicle>_climate_schedule_temperature`,
+  `select.<vehicle>_climate_schedule_fan`,
+  `select.<vehicle>_climate_schedule_mode`, and keep all schedule writes
+  independent from cmdId 170.
+- Preserve omitted climate-schedule fields (mode, operate, temperature, fan,
+  recirculate, days, enabled) when updating an entry.
+- Make the swing mode / air outlet position read-only. The climate entity no
+  longer advertises `SWING_MODE`, the climate services no longer accept
+  `air_position`/`air_direction`, and the 0-4 mapping is exposed only as
+  diagnostics (`raw_air_position_code`, `climate_air_direction_name`).
+
 ## 0.8.0b8 - 2026-11-28
 
 - Fix T03 charge-plan writes: read the current plan from the dedicated

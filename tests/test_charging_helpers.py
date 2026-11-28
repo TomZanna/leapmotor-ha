@@ -160,6 +160,24 @@ class PlanChangeTests(unittest.TestCase):
         self.assertEqual(changed["endTime"], "07:00")
         self.assertEqual(changed["percent"], 90)
 
+    def test_days_preset_recognizes_one_shot(self) -> None:
+        self.assertEqual(charging.days_preset({"cycles": "0,0,0,0,0,0,0"}), "once")
+        self.assertEqual(charging.days_preset({"cycles": "1,1,1,1,1,1,1"}), "daily")
+        self.assertIsNone(charging.days_preset({"cycles": "1,0,1,0,0,0,0"}))
+
+    def test_days_infer_one_shot_or_repeat(self) -> None:
+        once = charging.apply_charging_plan_changes(self.base_plan(), days=[])
+        self.assertEqual(once["circulation"], 0)
+        self.assertEqual(once["cycles"], "0,0,0,0,0,0,0")
+        repeat = charging.apply_charging_plan_changes(
+            self.base_plan(), days=[1, 2, 3]
+        )
+        self.assertEqual(repeat["circulation"], 1)
+        explicit = charging.apply_charging_plan_changes(
+            self.base_plan(), days=[1, 2, 3], mode="once"
+        )
+        self.assertEqual(explicit["circulation"], 0)
+
     def test_payload_uses_cmd190_field_names(self) -> None:
         payload = charging.build_charging_plan_payload(self.base_plan())
         self.assertEqual(

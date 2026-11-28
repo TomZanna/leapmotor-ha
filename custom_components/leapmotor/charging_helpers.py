@@ -12,6 +12,7 @@ CHARGE_MODES = (CHARGE_MODE_ONCE, CHARGE_MODE_REPEAT)
 
 DAY_NAMES = (1, 2, 3, 4, 5, 6, 7)
 DAY_PRESETS: dict[str, tuple[int, ...]] = {
+    "once": (),
     "daily": DAY_NAMES,
     "weekdays": (1, 2, 3, 4, 5),
     "weekends": (6, 7),
@@ -275,7 +276,12 @@ def apply_charging_plan_changes(
     if days is not None and cycles is not None:
         raise ValueError("Specify either days or cycles, not both")
     if days is not None:
-        result["cycles"] = cycles_from_days(days)
+        day_values = list(days)
+        result["cycles"] = cycles_from_days(day_values)
+        if mode is None:
+            # No weekdays means a one-off schedule; selected weekdays mean a
+            # recurring schedule. An explicit mode always wins.
+            result["circulation"] = 1 if day_values else 0
     if cycles is not None:
         result["cycles"] = str(cycles)
     if recharge is not None:

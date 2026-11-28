@@ -604,6 +604,9 @@
       },
       "passenger_seat_ventilation": {
         "name": "Passagiersstoelventilatie"
+      },
+      "climate_schedule_temperature": {
+        "name": "Temperatuur klimaatschema"
       }
     },
     "climate": {
@@ -663,7 +666,8 @@
         "state": {
           "daily": "Dagelijks",
           "weekdays": "Werkdagen",
-          "weekends": "Weekend"
+          "weekends": "Weekend",
+          "once": "Eenmalig"
         }
       },
       "climate_schedule_days": {
@@ -671,7 +675,28 @@
         "state": {
           "daily": "Dagelijks",
           "weekdays": "Werkdagen",
-          "weekends": "Weekend"
+          "weekends": "Weekend",
+          "once": "Eenmalig"
+        }
+      },
+      "climate_schedule_fan": {
+        "name": "Ventilator klimaatschema",
+        "state": {
+          "1": "Niveau 1",
+          "2": "Niveau 2",
+          "3": "Niveau 3",
+          "4": "Niveau 4",
+          "5": "Niveau 5",
+          "6": "Niveau 6",
+          "7": "Niveau 7"
+        }
+      },
+      "climate_schedule_mode": {
+        "name": "Modus klimaatschema",
+        "state": {
+          "cold": "Koelen",
+          "hot": "Verwarmen",
+          "nohotcold": "Ventileren"
         }
       }
     },
@@ -778,10 +803,6 @@
         "entity_id": {
           "name": "Entiteits-ID",
           "description": "Optionele Leapmotor-entiteit om het doelvoertuig te bepalen."
-        },
-        "air_position": {
-          "name": "Air position",
-          "description": "Air outlet: face, face_feet, feet, windshield_feet, windshield or 0-4."
         }
       }
     },

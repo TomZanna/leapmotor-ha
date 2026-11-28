@@ -17,6 +17,7 @@ from unittest.mock import AsyncMock, Mock, patch
 
 from homeassistant import auth, config_entries, loader
 from homeassistant.core import HomeAssistant
+import voluptuous as vol
 from homeassistant.helpers import area_registry, device_registry, entity_registry, frame
 from homeassistant.setup import async_setup_component
 
@@ -267,6 +268,9 @@ class IssueRuntimeTests(unittest.IsolatedAsyncioTestCase):
             ("switch", "climate_schedule"): "on",
             ("time", "climate_schedule_start_time"): "07:30:00",
             ("select", "climate_schedule_days"): "weekdays",
+            ("number", "climate_schedule_temperature"): "22",
+            ("select", "climate_schedule_fan"): "4",
+            ("select", "climate_schedule_mode"): "cold",
         }
         for (domain, suffix), state_value in expected.items():
             entity_id = registry.async_get_entity_id(
@@ -296,6 +300,42 @@ class IssueRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(kwargs["days"], [1, 2, 3, 4, 5])
         self.assertEqual(kwargs["air_position"], 3)
 
+        self.client.set_climate_schedule_for_source.reset_mock()
+        temp_id = registry.async_get_entity_id(
+            "number", "leapmotor", f"{VIN}_climate_schedule_temperature"
+        )
+        await self.hass.services.async_call(
+            "number", "set_value", {"entity_id": temp_id, "value": 26},
+            blocking=True,
+        )
+        temp_kwargs = self.client.set_climate_schedule_for_source.call_args.kwargs
+        self.assertEqual(temp_kwargs["temperature"], 26)
+        self.assertEqual(temp_kwargs["start_time"], "2026-12-01 07:30:00")
+
+        self.client.set_climate_schedule_for_source.reset_mock()
+        fan_id = registry.async_get_entity_id(
+            "select", "leapmotor", f"{VIN}_climate_schedule_fan"
+        )
+        await self.hass.services.async_call(
+            "select", "select_option", {"entity_id": fan_id, "option": "6"},
+            blocking=True,
+        )
+        fan_kwargs = self.client.set_climate_schedule_for_source.call_args.kwargs
+        self.assertEqual(fan_kwargs["fan_speed"], 6)
+        self.assertEqual(fan_kwargs["temperature"], 22)
+
+        self.client.set_climate_schedule_for_source.reset_mock()
+        mode_id = registry.async_get_entity_id(
+            "select", "leapmotor", f"{VIN}_climate_schedule_mode"
+        )
+        await self.hass.services.async_call(
+            "select", "select_option", {"entity_id": mode_id, "option": "hot"},
+            blocking=True,
+        )
+        mode_kwargs = self.client.set_climate_schedule_for_source.call_args.kwargs
+        self.assertEqual(mode_kwargs["mode"], "hot")
+        self.assertEqual(mode_kwargs["fan_speed"], 4)
+
     async def test_t03_climate_schedule_entities_hidden_without_support(self):
         await self.load_entry()
         registry = entity_registry.async_get(self.hass)
@@ -303,6 +343,9 @@ class IssueRuntimeTests(unittest.IsolatedAsyncioTestCase):
             ("switch", "climate_schedule"),
             ("time", "climate_schedule_start_time"),
             ("select", "climate_schedule_days"),
+            ("select", "climate_schedule_fan"),
+            ("select", "climate_schedule_mode"),
+            ("number", "climate_schedule_temperature"),
         ):
             with self.subTest(domain=domain, suffix=suffix):
                 self.assertIsNone(
@@ -319,8 +362,14 @@ class IssueRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(state.state, "cool")
         self.assertEqual(state.attributes["temperature"], 24)
         self.assertEqual(state.attributes["fan_mode"], "4")
-        self.assertEqual(state.attributes["swing_mode"], "face")
         self.assertEqual(state.attributes["preset_mode"], "recirculation")
+        self.assertIn("raw_air_position_code", state.attributes)
+        from homeassistant.components.climate import ClimateEntityFeature
+
+        swing_feature = getattr(ClimateEntityFeature, "SWING_MODE", 0)
+        self.assertFalse(
+            state.attributes["supported_features"] & swing_feature
+        )
 
         coordinator = self.hass.data["leapmotor"][entry.entry_id]
         coordinator.schedule_remote_followup_refresh = Mock()
@@ -328,26 +377,92 @@ class IssueRuntimeTests(unittest.IsolatedAsyncioTestCase):
         await self.hass.services.async_call(
             "leapmotor", "set_climate",
             {"vin": VIN, "mode": "hot", "temperature": 26, "fan_speed": 6,
-             "recirculate": True, "air_direction": "windshield"},
+             "recirculate": True},
             blocking=True)
         self.client._remote_control.assert_called_once()
         payload = self.client._remote_control.call_args.kwargs["cmd_content"]
         self.assertEqual(payload["mode"], "hot")
-        self.assertEqual(payload["position"], "wshld")
-        self.assertEqual(payload["wshld"], "4")
+        self.assertEqual(payload["position"], "all")
+        self.assertEqual(payload["wshld"], "0")
         self.assertEqual(payload["temperature"], "26")
         self.assertEqual(payload["windlevel"], "6")
 
-        self.client._remote_control.reset_mock()
-        coordinator._last_remote_results.clear()
+        with self.assertRaises(vol.Invalid):
+            await self.hass.services.async_call(
+                "leapmotor", "set_climate",
+                {"vin": VIN, "mode": "cold", "air_position": 0},
+                blocking=True,
+            )
+
+    async def test_climate_schedule_service_preserves_omitted_fields(self):
+        entry = await self.load_entry(
+            climate_schedule=[
+                {
+                    "set_id": "abc",
+                    "on": "1",
+                    "start_time": "2026-12-01 07:30:00",
+                    "days": [1, 2],
+                    "mode": "cold",
+                    "temperature": "22",
+                    "windlevel": "4",
+                    "circle": "out",
+                }
+            ]
+        )
+        coordinator = self.hass.data["leapmotor"][entry.entry_id]
+        coordinator.schedule_remote_followup_refresh = Mock()
+        self.client.set_climate_schedule_for_source = Mock(return_value={"code": 0})
         await self.hass.services.async_call(
-            "climate", "set_swing_mode",
-            {"entity_id": climate_id, "swing_mode": "feet"},
-            blocking=True)
-        self.client._remote_control.assert_called_once()
-        payload = self.client._remote_control.call_args.kwargs["cmd_content"]
-        self.assertEqual(payload["position"], "all")
-        self.assertEqual(payload["wshld"], "2")
+            "leapmotor", "set_climate_schedule",
+            {"vin": VIN, "start_time": "2026-12-02 08:00:00"},
+            blocking=True,
+        )
+        self.client.set_climate_schedule_for_source.assert_called_once()
+        self.assertEqual(
+            self.client.set_climate_schedule_for_source.call_args.kwargs["source"],
+            "appointment_171",
+        )
+        kwargs = self.client.set_climate_schedule_for_source.call_args.kwargs
+        self.assertEqual(kwargs["temperature"], 22)
+        self.assertEqual(kwargs["fan_speed"], 4)
+        self.assertEqual(kwargs["mode"], "cold")
+        self.assertEqual(kwargs["days"], [1, 2])
+        self.assertTrue(kwargs["enabled"])
+        self.assertEqual(kwargs["set_id"], "abc")
+
+    async def test_one_shot_presets_reach_select_entities(self):
+        await self.load_entry(
+            "B10",
+            plan={
+                "isEnable": 1,
+                "percent": 80,
+                "beginTime": "23:00",
+                "endTime": "07:00",
+                "cycles": "0,0,0,0,0,0,0",
+                "circulation": 0,
+            },
+            climate_schedule=[
+                {
+                    "set_id": "once",
+                    "on": "1",
+                    "start_time": "2026-12-01 07:30:00",
+                    "days": [],
+                    "mode": "cold",
+                    "temperature": "22",
+                    "windlevel": "4",
+                }
+            ],
+        )
+        registry = entity_registry.async_get(self.hass)
+        for domain, suffix in (
+            ("select", "charging_schedule_days"),
+            ("select", "climate_schedule_days"),
+        ):
+            entity_id = registry.async_get_entity_id(
+                domain, "leapmotor", f"{VIN}_{suffix}"
+            )
+            self.assertIsNotNone(entity_id)
+            self.assertEqual(self.hass.states.get(entity_id).state, "once")
 
     async def test_other_models_keep_controls(self):
         await self.load_entry("B10")

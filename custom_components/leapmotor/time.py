@@ -239,10 +239,16 @@ class LeapmotorClimateScheduleStartTime(
         schedule = self.climate_schedule
         raw_entry = schedule.get("raw") or {}
         start_time = format_climate_schedule_start(value, schedule.get("start"))
+        air_position = schedule.get("air_position_code")
+        if air_position is None:
+            air_position = self.vehicle_data["diagnostics"].get(
+                "climate_air_direction"
+            )
         write_kwargs = climate_schedule_write_kwargs(
             raw_entry,
             start_time=start_time,
             enabled=True if not raw_entry else None,
+            air_position=air_position,
         )
         try:
             result = await self.hass.async_add_executor_job(

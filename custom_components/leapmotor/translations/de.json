@@ -663,6 +663,9 @@
       },
       "passenger_seat_ventilation": {
         "name": "Sitzlüftung Beifahrer"
+      },
+      "climate_schedule_temperature": {
+        "name": "Klima-Zeitplan Temperatur"
       }
     },
     "climate": {
@@ -722,7 +725,8 @@
         "state": {
           "daily": "Taglich",
           "weekdays": "Werktags",
-          "weekends": "Wochenende"
+          "weekends": "Wochenende",
+          "once": "Einmal"
         }
       },
       "climate_schedule_days": {
@@ -730,7 +734,28 @@
         "state": {
           "daily": "Taglich",
           "weekdays": "Werktags",
-          "weekends": "Wochenende"
+          "weekends": "Wochenende",
+          "once": "Einmal"
+        }
+      },
+      "climate_schedule_fan": {
+        "name": "Klima-Zeitplan Lüfter",
+        "state": {
+          "1": "Stufe 1",
+          "2": "Stufe 2",
+          "3": "Stufe 3",
+          "4": "Stufe 4",
+          "5": "Stufe 5",
+          "6": "Stufe 6",
+          "7": "Stufe 7"
+        }
+      },
+      "climate_schedule_mode": {
+        "name": "Klima-Zeitplan Modus",
+        "state": {
+          "cold": "Kühlen",
+          "hot": "Heizen",
+          "nohotcold": "Lüften"
         }
       }
     },
@@ -847,10 +872,6 @@
         "entity_id": {
           "name": "Entitaets-ID",
           "description": "Optionale Leapmotor-Entitaet zur Ermittlung des Zielfahrzeugs."
-        },
-        "air_position": {
-          "name": "Air position",
-          "description": "Air outlet: face, face_feet, feet, windshield_feet, windshield or 0-4."
         }
       }
     },

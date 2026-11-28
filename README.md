@@ -111,9 +111,11 @@ raw diagnostic sensor defaults.
   are sent only during an active charging session and are verified on the next
   poll. See [charging controls](docs/charging-controls.md).
 - Climate schedule entities and services for the app's climate/prepare-car
-  schedule, including a non-destructive update by `set_id` and the raw 0-4 air
-  outlet positions (`face`, `face_feet`, `feet`, `windshield_feet`,
-  `windshield`). See [climate schedule](docs/climate-schedule.md).
+  schedule, including a non-destructive update by `set_id`, separate scheduled
+  temperature/fan/mode controls, a `once` option for one-off schedules, and a
+  read-only 0-4 air outlet position (`face`, `face_feet`, `feet`,
+  `windshield_feet`, `windshield`). See
+  [climate schedule](docs/climate-schedule.md).
 - T03 wallbox pauses with the observed idle signal combination are reported as
   connected (`plugged_in`, EVCC `B`). Signal 1197 alone cannot identify DC on T03:
   its DC cable entity is unknown when that ambiguous flag is set. Before the
@@ -271,15 +273,17 @@ permissions.
 `windows_open` / `windows_close` accept optional `value` from `0` to `100`.
 `sunshade_open` / `sunshade_close` accept optional `value` from `0` to `10`.
 `set_climate` requires `mode` (`cold`, `hot`, `wind`, or `nohotcold`) and accepts optional
-`temperature` (`18` to `32`), `fan_speed` (`1` to `7`), `recirculate`,
-`windshield_defrost`, and `air_direction` / `air_position` (`face`, `face_feet`,
-`feet`, `windshield_feet`, `windshield`, or the raw code `0`-`4`). `air_position`
-wins when both air fields are supplied.
+`temperature` (`18` to `32`), `fan_speed` (`1` to `7`), `recirculate`, and
+`windshield_defrost`. Swing mode / air position is read-only and is not a
+service field; it is exposed as `raw_air_position_code` and
+`climate_air_direction_name`.
 `set_climate_schedule` updates or appends one climate pre-conditioning entry.
 Existing entries are preserved unless `replace_all: true` is set; `set_id`
 selects the entry to update. `start_time` must be in the future in the
 vehicle/app local time; `days` uses the app mapping `0=Sunday` through
-`6=Saturday` and an empty list means a one-time schedule.
+`6=Saturday`. An empty list (or the `once` select option) is a one-time
+schedule; omitting `days` preserves the current days. Omitted temperature, fan,
+mode and enabled fields are also preserved.
 `remove_climate_schedule` removes one entry by `set_id`.
 `prepare_car` and `set_prepare_car_schedule` use the B10-verified one-touch
 vehicle preparation command. They can combine climate, front-seat heating or

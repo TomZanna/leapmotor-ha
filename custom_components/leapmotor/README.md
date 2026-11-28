@@ -54,7 +54,8 @@ Available data includes:
   diagnostics. The T03 only exposes an enable flag and a departure time, so its
   end-time, recurrence and weekday entities are not created.
 - Climate schedule entities and services with non-destructive update by
-  `set_id` and the raw 0-4 air outlet positions.
+  `set_id`, separate scheduled temperature/fan/mode controls, and a read-only
+  air outlet position.
 - One-touch vehicle preparation services for immediate and scheduled climate,
   front-seat comfort, steering-wheel heat, mirror heat, and optional navigation
   sync on supported vehicles
@@ -245,10 +246,14 @@ marked stale.
 
 - `switch.<vehicle>_climate_schedule`: enable or disable the primary entry
 - `time.<vehicle>_climate_schedule_start_time`: start time of the primary entry
-- `select.<vehicle>_climate_schedule_days`: `daily`, `weekdays`, `weekends`
+- `select.<vehicle>_climate_schedule_days`: `once`, `daily`, `weekdays`, `weekends`
+- `number.<vehicle>_climate_schedule_temperature`: scheduled target temperature
+- `select.<vehicle>_climate_schedule_fan`: scheduled fan level `1`-`7`
+- `select.<vehicle>_climate_schedule_mode`: scheduled `cold`/`hot`/`nohotcold`
 
-The climate entity exposes the raw 0-4 air position as `raw_air_position_code`
-and the mapped name as `climate_air_direction_name`. See
+The scheduled climate is separate from the immediate climate entity. The
+climate entity exposes the raw 0-4 air position as `raw_air_position_code` and
+the mapped name as `climate_air_direction_name`; swing mode is read-only. See
 [climate schedule](../../docs/climate-schedule.md).
 
 ## evcc

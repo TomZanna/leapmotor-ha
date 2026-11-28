@@ -610,6 +610,9 @@
       },
       "passenger_seat_ventilation": {
         "name": "Ventilação do banco do passageiro"
+      },
+      "climate_schedule_temperature": {
+        "name": "Temperatura programação do clima"
       }
     },
     "climate": {
@@ -669,7 +672,8 @@
         "state": {
           "daily": "Diario",
           "weekdays": "Dias uteis",
-          "weekends": "Fim de semana"
+          "weekends": "Fim de semana",
+          "once": "Uma vez"
         }
       },
       "climate_schedule_days": {
@@ -677,7 +681,28 @@
         "state": {
           "daily": "Diario",
           "weekdays": "Dias uteis",
-          "weekends": "Fim de semana"
+          "weekends": "Fim de semana",
+          "once": "Uma vez"
+        }
+      },
+      "climate_schedule_fan": {
+        "name": "Ventilador da programação do clima",
+        "state": {
+          "1": "Nível 1",
+          "2": "Nível 2",
+          "3": "Nível 3",
+          "4": "Nível 4",
+          "5": "Nível 5",
+          "6": "Nível 6",
+          "7": "Nível 7"
+        }
+      },
+      "climate_schedule_mode": {
+        "name": "Modo da programação do clima",
+        "state": {
+          "cold": "Frio",
+          "hot": "Quente",
+          "nohotcold": "Ventilação"
         }
       }
     },
@@ -784,10 +809,6 @@
         "entity_id": {
           "name": "ID da entidade",
           "description": "Entidade Leapmotor opcional para determinar o veículo de destino."
-        },
-        "air_position": {
-          "name": "Air position",
-          "description": "Air outlet: face, face_feet, feet, windshield_feet, windshield or 0-4."
         }
       }
     },

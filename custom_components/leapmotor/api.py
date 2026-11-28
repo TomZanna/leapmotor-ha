@@ -2603,6 +2603,9 @@ def normalize_vehicle(
             "start": climate_schedule.get("start"),
             "days": climate_schedule.get("days"),
             "day_preset": climate_schedule.get("day_preset"),
+            "temperature": climate_schedule.get("temperature"),
+            "fan_speed": climate_schedule.get("fan_speed"),
+            "mode": climate_schedule.get("mode"),
             "air_position": climate_schedule.get("air_position"),
             "air_position_code": climate_schedule.get("air_position_code"),
             "raw": climate_schedule.get("entry"),
@@ -2689,6 +2692,9 @@ def normalize_vehicle(
             "climate_schedule_raw": climate_schedule.get("entry"),
             "climate_schedule_start_raw": climate_schedule.get("start"),
             "climate_schedule_days_raw": climate_schedule.get("days"),
+            "climate_schedule_temperature_raw": climate_schedule.get("temperature"),
+            "climate_schedule_fan_raw": climate_schedule.get("fan_speed"),
+            "climate_schedule_mode_raw": climate_schedule.get("mode"),
             "battery_soc_named_raw": status_data.get("soc"),
             "battery_soc_signal_raw": (
                 status_data["signal"].get("1204")

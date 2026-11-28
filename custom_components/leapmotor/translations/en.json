@@ -663,6 +663,9 @@
       },
       "passenger_seat_ventilation": {
         "name": "Passenger seat ventilation"
+      },
+      "climate_schedule_temperature": {
+        "name": "Climate schedule temperature"
       }
     },
     "climate": {
@@ -722,7 +725,8 @@
         "state": {
           "daily": "Daily",
           "weekdays": "Weekdays",
-          "weekends": "Weekends"
+          "weekends": "Weekends",
+          "once": "Once"
         }
       },
       "climate_schedule_days": {
@@ -730,7 +734,28 @@
         "state": {
           "daily": "Daily",
           "weekdays": "Weekdays",
-          "weekends": "Weekends"
+          "weekends": "Weekends",
+          "once": "Once"
+        }
+      },
+      "climate_schedule_fan": {
+        "name": "Climate schedule fan",
+        "state": {
+          "1": "Level 1",
+          "2": "Level 2",
+          "3": "Level 3",
+          "4": "Level 4",
+          "5": "Level 5",
+          "6": "Level 6",
+          "7": "Level 7"
+        }
+      },
+      "climate_schedule_mode": {
+        "name": "Climate schedule mode",
+        "state": {
+          "cold": "Cool",
+          "hot": "Heat",
+          "nohotcold": "Vent"
         }
       }
     },
@@ -847,10 +872,6 @@
         "entity_id": {
           "name": "Entity ID",
           "description": "Optional Leapmotor entity to resolve the target vehicle."
-        },
-        "air_position": {
-          "name": "Air position",
-          "description": "Air outlet: face, face_feet, feet, windshield_feet, windshield or 0-4."
         }
       }
     },

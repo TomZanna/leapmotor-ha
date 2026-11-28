@@ -604,6 +604,9 @@
       },
       "passenger_seat_ventilation": {
         "name": "Wentylacja fotela pasazera"
+      },
+      "climate_schedule_temperature": {
+        "name": "Temperatura harmonogramu klimatyzacji"
       }
     },
     "climate": {
@@ -663,7 +666,8 @@
         "state": {
           "daily": "Codziennie",
           "weekdays": "Dni robocze",
-          "weekends": "Weekend"
+          "weekends": "Weekend",
+          "once": "Raz"
         }
       },
       "climate_schedule_days": {
@@ -671,7 +675,28 @@
         "state": {
           "daily": "Codziennie",
           "weekdays": "Dni robocze",
-          "weekends": "Weekend"
+          "weekends": "Weekend",
+          "once": "Raz"
+        }
+      },
+      "climate_schedule_fan": {
+        "name": "Wentylator harmonogramu klimatyzacji",
+        "state": {
+          "1": "Poziom 1",
+          "2": "Poziom 2",
+          "3": "Poziom 3",
+          "4": "Poziom 4",
+          "5": "Poziom 5",
+          "6": "Poziom 6",
+          "7": "Poziom 7"
+        }
+      },
+      "climate_schedule_mode": {
+        "name": "Tryb harmonogramu klimatyzacji",
+        "state": {
+          "cold": "Chłodzenie",
+          "hot": "Grzanie",
+          "nohotcold": "Wentylacja"
         }
       }
     },
@@ -778,10 +803,6 @@
         "entity_id": {
           "name": "ID encji",
           "description": "Opcjonalna encja Leapmotor do ustalenia pojazdu docelowego."
-        },
-        "air_position": {
-          "name": "Air position",
-          "description": "Air outlet: face, face_feet, feet, windshield_feet, windshield or 0-4."
         }
       }
     },

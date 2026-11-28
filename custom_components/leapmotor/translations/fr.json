@@ -604,6 +604,9 @@
       },
       "passenger_seat_ventilation": {
         "name": "Ventilation siege passager"
+      },
+      "climate_schedule_temperature": {
+        "name": "Température programmation climat"
       }
     },
     "climate": {
@@ -663,7 +666,8 @@
         "state": {
           "daily": "Quotidien",
           "weekdays": "Jours ouvres",
-          "weekends": "Week-end"
+          "weekends": "Week-end",
+          "once": "Une fois"
         }
       },
       "climate_schedule_days": {
@@ -671,7 +675,28 @@
         "state": {
           "daily": "Quotidien",
           "weekdays": "Jours ouvres",
-          "weekends": "Week-end"
+          "weekends": "Week-end",
+          "once": "Une fois"
+        }
+      },
+      "climate_schedule_fan": {
+        "name": "Ventilateur programmation climat",
+        "state": {
+          "1": "Niveau 1",
+          "2": "Niveau 2",
+          "3": "Niveau 3",
+          "4": "Niveau 4",
+          "5": "Niveau 5",
+          "6": "Niveau 6",
+          "7": "Niveau 7"
+        }
+      },
+      "climate_schedule_mode": {
+        "name": "Mode programmation climat",
+        "state": {
+          "cold": "Froid",
+          "hot": "Chaud",
+          "nohotcold": "Ventilation"
         }
       }
     },
@@ -778,10 +803,6 @@
         "entity_id": {
           "name": "Entity ID",
           "description": "Entite Leapmotor optionnelle pour determiner le vehicule cible."
-        },
-        "air_position": {
-          "name": "Air position",
-          "description": "Air outlet: face, face_feet, feet, windshield_feet, windshield or 0-4."
         }
       }
     },
