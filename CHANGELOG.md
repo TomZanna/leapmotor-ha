@@ -1,7 +1,19 @@
 # Changelog
 
-## Unreleased
+## 0.8.0b7 - 2026-11-28
 
+- Add native charging controls for every EU model, including T03: immediate
+  charge switch (cmdId 193), healthy-charging switch (cmdId 480), schedule
+  start/end time entities, one-off/repeat mode select, weekday preset select,
+  and raw charging-plan diagnostics. Unsupported commands are reported instead
+  of hidden.
+- Add `leapmotor.set_charging_schedule`, `leapmotor.start_charging`,
+  `leapmotor.stop_charging`, and `leapmotor.set_healthy_charging`. Schedule
+  writes preserve unspecified fields and reject incomplete plans.
+- Keep the existing charge-limit number and schedule switch behavior while
+  exposing plan completeness, mode, cycle mask and raw values as attributes.
+- Treat `circulation=0` as a one-off schedule and `circulation=1` as a recurring
+  schedule; new weekday writes use a Monday..Sunday cycle mask.
 - Add a native `climate` entity for vehicles that expose climate state: target
   temperature (`18-32 °C`), fan levels (`1-7`), cool/heat/vent modes,
   face/windshield air direction, and fresh-air/recirculation preset.
