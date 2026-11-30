@@ -6,6 +6,7 @@ all vehicle data is synthetic.
 """
 import asyncio
 from copy import deepcopy
+from datetime import datetime
 import json
 from pathlib import Path
 import shutil
@@ -166,6 +167,136 @@ class IssueRuntimeTests(unittest.IsolatedAsyncioTestCase):
             {"vin": VIN, "charge_limit_percent": 80}, blocking=True)
         self.client._remote_control_raw.assert_called_once()
         self.assertEqual(self.client._remote_control_raw.call_args.kwargs["cmd_id"], "190")
+
+    async def test_t03_disabled_plan_limit_write_neutralizes_start(self):
+        entry = await self.load_entry()
+        self.client.get_vehicle_status.return_value = {
+            "data": {"signal": {"1149": 2}}
+        }
+        self.client.get_charge_schedule = Mock(return_value={
+            "chargeEnable": 0,
+            "chargesoc": 100,
+            "circulation": 0,
+            "starttime": "20:16",
+        })
+        self.client._remote_control_raw.reset_mock()
+        coordinator = self.hass.data["leapmotor"][entry.entry_id]
+        coordinator.schedule_remote_followup_refresh = Mock()
+        with patch(
+            "custom_components.leapmotor.api._charging_now",
+            return_value=datetime(2026, 12, 1, 15, 30),
+        ):
+            await self.hass.services.async_call(
+                "leapmotor", "set_charge_limit",
+                {"vin": VIN, "charge_limit_percent": 80}, blocking=True,
+            )
+        payload = json.loads(
+            self.client._remote_control_raw.call_args.kwargs["cmd_content"]
+        )
+        self.assertEqual(
+            (payload["chargeEnable"], payload["chargesoc"], payload["starttime"]),
+            (0, 80, "15:29"),
+        )
+        last_write = self.client.last_charging_plan_write
+        self.assertTrue(last_write["neutralized"])
+        self.assertTrue(last_write["was_charging"])
+        registry = entity_registry.async_get(self.hass)
+        switch_id = registry.async_get_entity_id(
+            "switch", "leapmotor", f"{VIN}_charging_schedule"
+        )
+        self.assertEqual(self.hass.states.get(switch_id).state, "off")
+
+    async def test_t03_desired_start_is_kept_while_plan_is_disabled(self):
+        entry = await self.load_entry()
+        coordinator = self.hass.data["leapmotor"][entry.entry_id]
+        coordinator.schedule_remote_followup_refresh = Mock()
+        self.client._remote_control_raw.reset_mock()
+        registry = entity_registry.async_get(self.hass)
+        time_id = registry.async_get_entity_id(
+            "time", "leapmotor", f"{VIN}_charging_schedule_start_time"
+        )
+        await self.hass.services.async_call(
+            "time", "set_value", {"entity_id": time_id, "time": "07:30:00"},
+            blocking=True,
+        )
+        self.client._remote_control_raw.assert_not_called()
+        self.assertEqual(coordinator.charging_desired_start(VIN), "07:30")
+        self.assertEqual(self.hass.states.get(time_id).state, "07:30:00")
+
+    async def test_re_enable_uses_remembered_desired_start(self):
+        entry = await self.load_entry(charge_plan={
+            "chargeEnable": 0,
+            "chargesoc": 100,
+            "circulation": 0,
+            "starttime": "20:16",
+        })
+        coordinator = self.hass.data["leapmotor"][entry.entry_id]
+        coordinator.schedule_remote_followup_refresh = Mock()
+        self.client.get_vehicle_status.return_value = {"data": {"signal": {}}}
+        self.client.get_charge_schedule = Mock(return_value={
+            "chargeEnable": 0,
+            "chargesoc": 100,
+            "circulation": 0,
+            "starttime": "20:16",
+        })
+        await coordinator.async_set_charging_desired_start(VIN, "07:30")
+        self.client._remote_control_raw.reset_mock()
+        registry = entity_registry.async_get(self.hass)
+        switch_id = registry.async_get_entity_id(
+            "switch", "leapmotor", f"{VIN}_charging_schedule"
+        )
+        await self.hass.services.async_call(
+            "switch", "turn_on", {"entity_id": switch_id}, blocking=True
+        )
+        payload = json.loads(
+            self.client._remote_control_raw.call_args.kwargs["cmd_content"]
+        )
+        self.assertEqual(
+            (payload["chargeEnable"], payload["starttime"]),
+            (1, "07:30"),
+        )
+        self.assertEqual(self.hass.states.get(switch_id).state, "on")
+
+    async def test_disable_remembers_the_cloud_start(self):
+        entry = await self.load_entry(charge_plan={
+            "chargeEnable": 1,
+            "chargesoc": 100,
+            "circulation": 0,
+            "starttime": "20:16",
+        })
+        coordinator = self.hass.data["leapmotor"][entry.entry_id]
+        coordinator.schedule_remote_followup_refresh = Mock()
+        self.client.get_vehicle_status.return_value = {"data": {"signal": {}}}
+        self.client.get_charge_schedule = Mock(return_value={
+            "chargeEnable": 1,
+            "chargesoc": 100,
+            "circulation": 0,
+            "starttime": "20:16",
+        })
+        self.client._remote_control_raw.reset_mock()
+        registry = entity_registry.async_get(self.hass)
+        switch_id = registry.async_get_entity_id(
+            "switch", "leapmotor", f"{VIN}_charging_schedule"
+        )
+        time_id = registry.async_get_entity_id(
+            "time", "leapmotor", f"{VIN}_charging_schedule_start_time"
+        )
+        with patch(
+            "custom_components.leapmotor.api._charging_now",
+            return_value=datetime(2026, 12, 1, 15, 30),
+        ):
+            await self.hass.services.async_call(
+                "switch", "turn_off", {"entity_id": switch_id}, blocking=True
+            )
+        payload = json.loads(
+            self.client._remote_control_raw.call_args.kwargs["cmd_content"]
+        )
+        self.assertEqual(
+            (payload["chargeEnable"], payload["starttime"]),
+            (0, "15:29"),
+        )
+        self.assertEqual(coordinator.charging_desired_start(VIN), "20:16")
+        self.assertEqual(self.hass.states.get(time_id).state, "20:16:00")
 
     async def test_charging_controls_exist_and_call_their_commands(self):
         entry = await self.load_entry()

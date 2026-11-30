@@ -102,7 +102,10 @@ raw diagnostic sensor defaults.
 - Charging schedule switch for enabling/disabling the existing schedule while
   preserving start time, end time, recurrence, and charge limit. The plan is
   read from the dedicated `getAppointment` cmdId 190 endpoint first, so a T03
-  start time is not reset to the status placeholder `00:00`.
+  start time is not reset to the status placeholder `00:00`. On the T03 a
+  disabled schedule is written with a neutral (now-1 minute) start so limit
+  changes cannot pause an active charge, and the user's desired start is
+  restored when the schedule is enabled again.
 - Native charging controls: charge-limit number, immediate charge switch,
   schedule switch, healthy-charging switch, schedule start/end time entities,
   one-off/repeat mode select, weekday preset select, and raw plan diagnostics.

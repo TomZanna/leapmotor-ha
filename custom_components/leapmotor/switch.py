@@ -377,6 +377,12 @@ class LeapmotorChargingScheduleSwitch(
         """Return useful vehicle metadata."""
         vehicle = self.vehicle_data["vehicle"]
         charging = self.vehicle_data["charging"]
+        last_write = getattr(
+            self.coordinator.client, "last_charging_plan_write", {}
+        ) or {}
+        if last_write.get("vin") != self.vin:
+            last_write = {}
+
         return {
             "vin": self.vin,
             "car_id": vehicle.get("car_id"),
@@ -394,6 +400,13 @@ class LeapmotorChargingScheduleSwitch(
             "charging_schedule_circulation": charging.get("charging_planned_circulation"),
             "charging_schedule_recharge": charging.get("charging_planned_recharge"),
             "charging_plan_source": charging.get("charging_plan_source"),
+            "charging_plan_enabled_source": charging.get(
+                "charging_plan_enabled_source"
+            ),
+            "charging_plan_desired_start": self.coordinator.charging_desired_start(
+                self.vin
+            ),
+            "charging_plan_neutralized": last_write.get("neutralized"),
             "charging_schedule_capabilities": charging.get(
                 "charging_schedule_capabilities"
             ),
@@ -418,12 +431,44 @@ class LeapmotorChargingScheduleSwitch(
             )
 
         action = "set_charging_schedule"
-        try:
-            result = await self.hass.async_add_executor_job(
-                self.coordinator.client.set_charging_plan_enabled,
-                self.vin,
-                enabled,
+        current_enabled = self.vehicle_data["charging"].get(
+            "charging_planned_enabled"
+        )
+        desired_start = self.coordinator.charging_desired_start(self.vin)
+        if (
+            not enabled
+            and current_enabled in (1, "1", True)
+            and not desired_start
+        ):
+            existing_start = self.vehicle_data["charging"].get(
+                "charging_planned_start"
             )
+            if existing_start:
+                desired_start = existing_start
+                await self.coordinator.async_set_charging_desired_start(
+                    self.vin, existing_start
+                )
+        if enabled and current_enabled not in (1, "1", True):
+            if not desired_start:
+                raise HomeAssistantError(
+                    "Set the charging schedule start time before enabling it."
+                )
+        try:
+            if enabled and current_enabled not in (1, "1", True):
+                result = await self.hass.async_add_executor_job(
+                    partial(
+                        self.coordinator.client.set_charging_schedule,
+                        self.vin,
+                        enabled=True,
+                        start_time=desired_start,
+                    )
+                )
+            else:
+                result = await self.hass.async_add_executor_job(
+                    self.coordinator.client.set_charging_plan_enabled,
+                    self.vin,
+                    enabled,
+                )
         except Exception as exc:
             message = format_remote_error(exc)
             self.coordinator.record_remote_action(
@@ -440,7 +485,11 @@ class LeapmotorChargingScheduleSwitch(
             success=True,
             result=result,
         )
-        self.coordinator.set_charging_schedule_override(self.vin, enabled=enabled)
+        self.coordinator.set_charging_schedule_override(
+            self.vin,
+            enabled=enabled,
+            start_time=desired_start if desired_start else None,
+        )
         await self.coordinator.async_request_refresh()
         self.coordinator.schedule_remote_followup_refresh(self.vin)
 

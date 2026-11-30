@@ -39,6 +39,7 @@ from .vehicle_config import (
 _LOGGER = logging.getLogger(__name__)
 
 GPS_SIGN_STORAGE_VERSION = 1
+CHARGING_SCHEDULE_STORAGE_VERSION = 1
 
 
 class LeapmotorDataUpdateCoordinator(DataUpdateCoordinator[dict]):
@@ -81,6 +82,12 @@ class LeapmotorDataUpdateCoordinator(DataUpdateCoordinator[dict]):
             f"{DOMAIN}.gps_signs.{config_entry.entry_id}",
         )
         self._location_sign_save_task: asyncio.Task[None] | None = None
+        self._charging_desired_starts: dict[str, dict[str, Any]] = {}
+        self._charging_schedule_store = Store[dict[str, dict[str, Any]]](
+            hass,
+            CHARGING_SCHEDULE_STORAGE_VERSION,
+            f"{DOMAIN}.charging_schedule.{config_entry.entry_id}",
+        )
         self._integration_status: dict[str, Any] = {
             "last_update_status": "unknown",
             "last_update_success": None,
@@ -141,6 +148,48 @@ class LeapmotorDataUpdateCoordinator(DataUpdateCoordinator[dict]):
         task = self._location_sign_save_task
         if task and not task.done():
             await task
+
+    async def async_load_charging_schedule(self) -> None:
+        """Load locally remembered desired charging start times."""
+        stored = await self._charging_schedule_store.async_load() or {}
+        if not isinstance(stored, dict):
+            stored = {}
+        self._charging_desired_starts = {
+            str(vin): {
+                "start": str(info["start"]),
+                "updated_at": info.get("updated_at"),
+            }
+            for vin, info in stored.items()
+            if isinstance(info, dict) and info.get("start")
+        }
+
+    async def async_flush_charging_schedule(self) -> None:
+        """Persist the desired charging start times before unloading."""
+        await self._charging_schedule_store.async_save(
+            dict(self._charging_desired_starts)
+        )
+
+    def charging_desired_start(self, vin: str) -> str | None:
+        """Return the last start time the user configured for a vehicle."""
+        info = self._charging_desired_starts.get(vin) or {}
+        start = info.get("start")
+        return str(start) if start else None
+
+    async def async_set_charging_desired_start(
+        self,
+        vin: str,
+        start: str,
+    ) -> None:
+        """Remember the user's desired start while the cloud may be neutralized."""
+        if not start:
+            return
+        self._charging_desired_starts[vin] = {
+            "start": str(start),
+            "updated_at": time.time(),
+        }
+        await self._charging_schedule_store.async_save(
+            dict(self._charging_desired_starts)
+        )
 
     def remote_action_cooldown_remaining(self, vin: str) -> int:
         """Return remaining remote-action cooldown seconds for one vehicle."""
@@ -349,6 +398,22 @@ class LeapmotorDataUpdateCoordinator(DataUpdateCoordinator[dict]):
             charging["charge_limit_write_requested"] = requested
             charging["charge_limit_write_readback"] = readback
             charging["charge_limit_write_confirmed"] = confirmed
+            last_write = getattr(self.client, "last_charging_plan_write", {}) or {}
+            if (
+                last_write.get("vin") == vin
+                and last_write.get("was_charging") is True
+                and charging.get("is_charging") is False
+                and charging.get("is_plugged_in") is True
+            ):
+                charging["charge_limit_write_paused_charge"] = True
+                if not request.get("pause_warned"):
+                    request["pause_warned"] = True
+                    _LOGGER.warning(
+                        "Leapmotor charge limit write for %s happened during an "
+                        "active charge and the vehicle is now paused with the "
+                        "cable connected; it was not resumed automatically",
+                        vin,
+                    )
             if confirmed is False:
                 _LOGGER.warning(
                     "Leapmotor charge limit write for %s requested %s but the "

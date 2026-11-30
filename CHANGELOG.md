@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.8.0b10 - 2026-11-30
+
+- Fix T03 schedule writes while the charging schedule is disabled. The
+  appointment response is now authoritative for `chargeEnable`/`starttime`, so
+  a stale `isEnable=1` in vehicle status can no longer re-enable the plan and
+  pause an active charge.
+- Send the same neutral start as the official app (`now - 1 minute`, clamped to
+  `00:00`) on T03 writes while the plan is disabled, so a future start is never
+  transmitted. Unknown enabled state defaults to off for limit-only writes and
+  is rejected for ambiguous schedule writes.
+- Remember the user's desired start time in a Home Assistant `Store`
+  (`.storage/leapmotor.charging_schedule.<entry_id>`), show it on the start-time
+  entity while disabled, and restore it when the schedule is re-enabled.
+- Add neutralization diagnostics to the charge-limit number
+  (`charging_plan_neutralized`, `charging_plan_original_start`,
+  `charging_plan_effective_start`, `charging_plan_was_charging`) and flag a
+  charge stopped after a limit write with
+  `charge_limit_write_paused_charge` (no automatic resume).
+- On T03, changing the start time while the schedule is disabled now updates
+  the remembered time locally without sending a schedule command.
+
 ## 0.8.0b9 - 2026-11-28
 
 - Treat an empty weekday selection as a one-shot schedule for both charging

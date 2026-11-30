@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import time
+from datetime import datetime, time
 import importlib.util
 from pathlib import Path
 import sys
@@ -130,6 +130,26 @@ class TimeTests(unittest.TestCase):
         self.assertEqual(
             charging.format_schedule_time(time(7, 5, 30), "23:00:00"),
             "07:05:30",
+        )
+
+    def test_neutral_schedule_time(self) -> None:
+        self.assertEqual(
+            charging.neutral_schedule_time(datetime(2026, 12, 1, 15, 30)),
+            "15:29",
+        )
+        self.assertEqual(
+            charging.neutral_schedule_time(
+                datetime(2026, 12, 1, 15, 30), "20:16:00"
+            ),
+            "15:29:00",
+        )
+        self.assertEqual(
+            charging.neutral_schedule_time(datetime(2026, 12, 1, 0, 0)),
+            "00:00",
+        )
+        self.assertEqual(
+            charging.neutral_schedule_time(datetime(2026, 12, 1, 0, 0, 30)),
+            "00:00",
         )
 
 

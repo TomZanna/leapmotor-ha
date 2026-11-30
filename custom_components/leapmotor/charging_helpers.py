@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
-from datetime import time
+from datetime import datetime, time, timedelta
 from typing import Any
 
 CHARGE_MODE_ONCE = "once"
@@ -242,6 +242,21 @@ def format_schedule_time(value: time, existing: Any = None) -> str:
     if parsed is not None and parsed[3]:
         return f"{value.hour:02d}:{value.minute:02d}:{value.second:02d}"
     return f"{value.hour:02d}:{value.minute:02d}"
+
+
+def neutral_schedule_time(now: datetime, existing: Any = None) -> str:
+    """Return the app-style neutral start for a disabled charging schedule.
+
+    The official app disables a schedule by moving the start time to the current
+    local time or one minute before it, so the vehicle computes zero minutes of
+    waiting instead of pausing an active charge for a future window. Midnight
+    is handled by using 00:00 rather than 23:59, which would look like a future
+    start on the current day.
+    """
+    candidate = (now - timedelta(minutes=1)).replace(second=0, microsecond=0)
+    if candidate.date() != now.date():
+        candidate = now.replace(minute=0, second=0, microsecond=0)
+    return format_schedule_time(candidate.time(), existing)
 
 
 def apply_charging_plan_changes(

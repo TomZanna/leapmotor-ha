@@ -114,18 +114,23 @@ class LeapmotorChargingScheduleTime(
     def native_value(self) -> dt_time | None:
         """Return the configured schedule time."""
         charging = self.vehicle_data["charging"]
-        raw = (
-            charging.get("charging_planned_start")
-            if self._field == "start"
-            else charging.get("charging_planned_end")
-        )
-        return schedule_time_value(raw)
+        if self._field == "start":
+            desired = self.coordinator.charging_desired_start(self.vin)
+            if desired and charging.get("charging_planned_enabled") not in (
+                1,
+                "1",
+                True,
+            ):
+                return schedule_time_value(desired)
+            return schedule_time_value(charging.get("charging_planned_start"))
+        return schedule_time_value(charging.get("charging_planned_end"))
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         """Return charging-plan metadata useful for diagnostics."""
         vehicle = self.vehicle_data["vehicle"]
         charging = self.vehicle_data["charging"]
+        desired = self.coordinator.charging_desired_start(self.vin)
         return {
             "vin": self.vin,
             "car_id": vehicle.get("car_id"),
@@ -139,6 +144,9 @@ class LeapmotorChargingScheduleTime(
                 if self._field == "start"
                 else charging.get("charging_planned_end")
             ),
+            "desired_start": desired,
+            "effective_start": charging.get("charging_planned_start"),
+            "charging_plan_enabled": charging.get("charging_planned_enabled"),
             "charging_plan_complete": charging.get("charging_plan_complete"),
             "charging_plan_missing_fields": charging.get("charging_plan_missing_fields"),
         }
@@ -151,7 +159,26 @@ class LeapmotorChargingScheduleTime(
             if self._field == "start"
             else charging.get("charging_planned_end")
         )
+        if self._field == "start":
+            existing = self.coordinator.charging_desired_start(self.vin) or existing
         formatted = format_schedule_time(value, existing)
+        if self._field == "start":
+            await self.coordinator.async_set_charging_desired_start(
+                self.vin, formatted
+            )
+            is_enabled = charging.get("charging_planned_enabled") in (
+                1,
+                "1",
+                True,
+            )
+            if not is_enabled:
+                # The schedule is disabled. Keep the cloud start neutralized and
+                # only remember the user's desired start for re-enabling.
+                self.coordinator.set_charging_schedule_override(
+                    self.vin,
+                    start_time=formatted,
+                )
+                return
         kwargs = {"start_time": formatted} if self._field == "start" else {"end_time": formatted}
         await async_execute_remote_action(
             self.coordinator,

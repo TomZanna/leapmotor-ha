@@ -409,6 +409,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         eco_update_interval=timedelta(minutes=max(eco_scan_interval, scan_interval)),
     )
     await coordinator.async_load_location_signs()
+    await coordinator.async_load_charging_schedule()
     await coordinator.async_config_entry_first_refresh()
     _async_ensure_vehicle_subentries(hass, entry, coordinator.data.get("vehicles") or {})
     coordinator.refresh_vehicle_configuration()
@@ -504,6 +505,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         coordinator = hass.data[DOMAIN].pop(entry.entry_id)
         coordinator.cancel_scheduled_followup_refreshes()
         await coordinator.async_flush_location_signs()
+        await coordinator.async_flush_charging_schedule()
         await hass.async_add_executor_job(coordinator.client.close)
         if not hass.data.get(DOMAIN):
             _async_unregister_services(hass)
@@ -679,6 +681,13 @@ async def _async_register_services(hass: HomeAssistant) -> None:
             success=True,
             result=result,
         )
+        last_write = getattr(
+            coordinator.client, "last_charging_plan_write", {}
+        ) or {}
+        if last_write.get("effective_enabled") == 0:
+            # A limit write on a disabled plan must not flip the schedule on,
+            # even when the cloud omits the enabled flag.
+            coordinator.set_charging_schedule_override(target_vin, enabled=False)
         await coordinator.async_request_refresh()
         coordinator.schedule_remote_followup_refresh(target_vin)
 
@@ -724,6 +733,25 @@ async def _async_register_services(hass: HomeAssistant) -> None:
             )
             if key in call.data
         }
+        if kwargs.get("start_time"):
+            await coordinator.async_set_charging_desired_start(
+                target_vin, kwargs["start_time"]
+            )
+        elif kwargs.get("enabled") and "start_time" not in kwargs:
+            desired_start = coordinator.charging_desired_start(target_vin)
+            if desired_start:
+                kwargs["start_time"] = desired_start
+        elif kwargs.get("enabled") is False and "start_time" not in kwargs:
+            charging = (
+                (coordinator.data.get("vehicles") or {}).get(target_vin, {})
+                .get("charging", {})
+            )
+            if charging.get("charging_planned_enabled") in (1, "1", True):
+                existing_start = charging.get("charging_planned_start")
+                if existing_start:
+                    await coordinator.async_set_charging_desired_start(
+                        target_vin, existing_start
+                    )
         await async_execute_remote_action(
             coordinator,
             target_vin,

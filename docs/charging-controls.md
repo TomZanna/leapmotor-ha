@@ -109,9 +109,11 @@ charging-power limit.
 ## Write safety
 
 - The current plan is read from the dedicated `getAppointment` endpoint
-  (cmdId 190), which is authoritative for schedule fields. Vehicle status
-  (`config.3` or the flat T03 named fields) is only a per-field fallback,
-  because it can omit fields or keep a placeholder `00:00`.
+  (cmdId 190), which is authoritative for `chargeEnable` and `starttime`.
+  Vehicle status (`config.3` or the flat T03 named fields) is only a fallback
+  when the appointment response is absent, and only for non-state fields when
+  it is partial. A stale `isEnable=1` in status can therefore never re-enable a
+  schedule that the appointment endpoint reports as disabled.
 - Fields that are not supplied by the user are preserved.
 - A missing unchanged field no longer blocks the write. It is filled with the
   documented cloud default and reported in
@@ -134,10 +136,43 @@ charging-power limit.
 - `leapmotor.set_healthy_charging` uses cmdId 480.
 - `leapmotor.set_charging_schedule` uses cmdId 190.
 
+### Disabled-plan neutralization (T03)
+
+The T03 pauses an active charge when it receives a future `starttime`, even
+with `chargeEnable=0`. Limit and schedule writes therefore match the official
+app while the plan is disabled: `chargeEnable` stays `0` and `starttime` is
+sent as `now - 1 minute` (clamped to `00:00` at midnight). This write matrix is
+used:
+
+| Current state | Write | Result |
+|---|---|---|
+| enabled | any schedule field / limit | preserve `chargeEnable=1` and the start time |
+| disabled | any schedule field / limit | keep `chargeEnable=0`, neutralize start |
+| unknown, charging | limit only | send `chargeEnable=0`, neutralize start |
+| unknown, not charging | limit only | assume off, keep `chargeEnable=0`, neutralize start |
+| unknown | schedule write without `enabled` | reject until the state is explicit |
+
+The user's desired start time is kept in
+`.storage/leapmotor.charging_schedule.<entry_id>` instead of the cloud payload.
+The start-time entity shows it while the plan is disabled, and enabling the
+schedule (`switch` or `set_charging_schedule(enabled=true)`) restores it.
+A future start is never sent while disabled. If a limit write happens during an
+active charge and the car subsequently stops charging with the cable still
+connected, the charge-limit number exposes
+`charge_limit_write_paused_charge: true`; the integration does **not** resume
+the charge automatically.
+
 ## State readback
 
 - `charging_plan_source` reports `appointment_190`, `config_3` or
-  `named_status`.
+  `named_status` (or `unknown` when neither response has plan data).
+- `charging_plan_enabled_source` reports where `chargeEnable` came from;
+  `unknown` means no source supplied it and the integration will not treat the
+  plan as enabled.
+- The start-time entity exposes `desired_start` (the remembered local value)
+  and `effective_start` (what the cloud reports). While the plan is disabled it
+  shows `desired_start`; after midnight neutralization the cloud value may be
+  `00:00`.
 - `charging_plan_complete` and `charging_plan_missing_fields` use the
   model-specific field set: T03 requires enable, chargesoc and start time;
   other models require enable, chargesoc, start, end and cycles.

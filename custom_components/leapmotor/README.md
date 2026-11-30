@@ -47,7 +47,9 @@ Available data includes:
 - Scheduled charging flag as a read-only binary sensor
 - Charging schedule switch for enabling/disabling the existing schedule while
   preserving start time, end time, recurrence, and charge limit. The plan is
-  read from the dedicated `getAppointment` cmdId 190 endpoint first.
+  read from the dedicated `getAppointment` cmdId 190 endpoint first. On the T03
+  a disabled schedule uses a neutral start so limit writes cannot pause an
+  active charge; the desired start is restored on re-enable.
 - Native charging controls: charge-limit number, immediate charge switch
   (cmdId 193), healthy-charging switch (cmdId 480), schedule start/end time
   entities, one-off/repeat mode select, weekday preset select, and raw plan

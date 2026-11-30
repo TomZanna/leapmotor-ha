@@ -87,7 +87,7 @@ from .charging_helpers import (
     charging_plan_is_complete,
     charging_plan_missing_fields,
     charging_plan_mode,
-    merge_charging_plans,
+    neutral_schedule_time,
     normalize_charging_plan,
 )
 from .history_helpers import (
@@ -129,6 +129,11 @@ def _redact_vin_for_log(vin: str | None) -> str:
         return "unknown"
     vin_text = str(vin)
     return f"***{vin_text[-4:]}" if len(vin_text) > 4 else "***"
+
+
+def _charging_now() -> datetime:
+    """Return local time for charging-schedule neutralization (testable)."""
+    return datetime.now().astimezone()
 
 
 class LeapmotorApiClient:
@@ -877,21 +882,20 @@ class LeapmotorApiClient:
         signal = _status_data_signal(status_json.get("data") or {})
         return _is_charging(signal) is True
 
-
     def _load_charging_plan(
         self,
         vin: str,
         *,
         vehicle: Vehicle | None = None,
         status_json: dict[str, Any] | None = None,
-    ) -> tuple[Vehicle, dict[str, Any], dict[str, Any], str]:
-        """Return the vehicle, its best known plan, raw status and plan source.
+    ) -> tuple[Vehicle, dict[str, Any], dict[str, Any], str, str, str]:
+        """Return the vehicle, plan, raw status, plan/enabled/start sources.
 
         The dedicated ``getAppointment`` endpoint is authoritative for schedule
-        fields. Vehicle status can omit them entirely (T03) or keep a placeholder
-        start time, so it is only a per-field fallback. This mirrors
-        markoceri/leapmotor-api 0.6.0, which fixed the same read-modify-write
-        bug in its issue #18.
+        state. Vehicle status can omit fields entirely (T03) or keep a stale
+        ``isEnable``/placeholder start, so it must never reactivate a disabled
+        plan. Status is only used for non-state fields when the appointment
+        response is partial.
         """
         vehicle = vehicle or self._find_vehicle_by_vin(vin)
         status_json = status_json or self._load_vehicle_status(vehicle)
@@ -899,17 +903,47 @@ class LeapmotorApiClient:
         config = status_data.get("config") or {}
         status_raw = config.get("3") or _charge_plan_from_named_status(status_data) or {}
         appointment_raw = self.get_charge_schedule(vin) or {}
-        charge_plan = merge_charging_plans(
-            normalize_charging_plan(appointment_raw),
-            normalize_charging_plan(status_raw),
-        )
+        appointment_plan = normalize_charging_plan(appointment_raw)
+        status_plan = normalize_charging_plan(status_raw)
+
         if appointment_raw:
-            source = "appointment_190"
-        elif config.get("3"):
-            source = "config_3"
+            charge_plan = dict(appointment_plan)
+            for field in ("percent", "endTime", "cycles", "circulation", "recharge"):
+                if charge_plan.get(field) in (None, "") and status_plan.get(field) not in (
+                    None,
+                    "",
+                ):
+                    charge_plan[field] = status_plan.get(field)
+            plan_source = "appointment_190"
+            enabled_source = (
+                "appointment_190"
+                if appointment_plan.get("isEnable") is not None
+                else "unknown"
+            )
+            start_source = (
+                "appointment_190"
+                if appointment_plan.get("beginTime") not in (None, "")
+                else "unknown"
+            )
         else:
-            source = "named_status"
-        return vehicle, charge_plan, status_json, source
+            charge_plan = dict(status_plan)
+            if config.get("3"):
+                plan_source = "config_3"
+            elif status_raw:
+                plan_source = "named_status"
+            else:
+                plan_source = "unknown"
+            enabled_source = (
+                plan_source
+                if status_plan.get("isEnable") is not None
+                else "unknown"
+            )
+            start_source = (
+                plan_source
+                if status_plan.get("beginTime") not in (None, "")
+                else "unknown"
+            )
+        return vehicle, charge_plan, status_json, plan_source, enabled_source, start_source
 
     def _set_charging_plan(
         self,
@@ -929,20 +963,52 @@ class LeapmotorApiClient:
         status_json: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Update the charging plan command payload while preserving existing values."""
-        vehicle, charge_plan, status_json, plan_source = self._load_charging_plan(
+        (
+            vehicle,
+            charge_plan,
+            status_json,
+            plan_source,
+            enabled_source,
+            start_source,
+        ) = self._load_charging_plan(
             vin,
             vehicle=vehicle,
             status_json=status_json,
         )
+        original_start = charge_plan.get("beginTime")
+        current_enabled = _safe_int(charge_plan.get("isEnable"))
+        current_enabled = current_enabled if current_enabled in (0, 1) else None
+        was_charging = self._status_is_charging(status_json)
         if (
             action_label == "set_charge_limit"
             and is_t03(vehicle.car_type)
-            and not self._status_is_charging(status_json)
+            and not was_charging
         ):
             raise LeapmotorApiError(
                 "On T03 the charge limit is writable only during an active "
                 "charging session. Start charging and retry."
             )
+
+        if enabled is not None:
+            effective_enabled = 1 if enabled else 0
+            effective_enabled_source = action_label
+        elif current_enabled is not None:
+            effective_enabled = current_enabled
+            effective_enabled_source = enabled_source
+        elif action_label == "set_charge_limit" and was_charging:
+            # A limit-only write must never risk activating an unknown plan
+            # during an active charge.
+            effective_enabled = 0
+            effective_enabled_source = "unknown_assumed_off_for_active_charge"
+        elif action_label == "set_charge_limit":
+            effective_enabled = 0
+            effective_enabled_source = "unknown_assumed_off"
+        else:
+            raise LeapmotorApiError(
+                "Charging plan state is unknown. Set the schedule explicitly "
+                "before modifying it."
+            )
+
         try:
             charge_plan = apply_charging_plan_changes(
                 charge_plan,
@@ -957,6 +1023,20 @@ class LeapmotorApiClient:
             )
         except ValueError as exc:
             raise LeapmotorApiError(str(exc)) from exc
+        charge_plan["isEnable"] = effective_enabled
+
+        neutralized = False
+        effective_start = charge_plan.get("beginTime")
+        if is_t03(vehicle.car_type) and effective_enabled == 0:
+            # Match the official app: a disabled schedule keeps a start time at
+            # now-1 minute so the vehicle waits zero minutes and does not pause
+            # an active charge for a future window.
+            effective_start = neutral_schedule_time(
+                _charging_now(),
+                original_start or charge_plan.get("beginTime"),
+            )
+            charge_plan["beginTime"] = effective_start
+            neutralized = True
 
         payload, defaulted_fields = build_charging_plan_write(
             charge_plan,
@@ -968,6 +1048,13 @@ class LeapmotorApiClient:
             "payload": payload,
             "defaulted_fields": defaulted_fields,
             "plan_source": plan_source,
+            "enabled_source": effective_enabled_source,
+            "start_source": start_source,
+            "effective_enabled": effective_enabled,
+            "original_start": original_start,
+            "effective_start": payload["starttime"],
+            "neutralized": neutralized,
+            "was_charging": was_charging,
             "updated_at": time.time(),
         }
         cmd_content = json.dumps(payload, separators=(",", ":"))
@@ -2401,13 +2488,33 @@ def normalize_vehicle(
     appointment_charge_plan_raw = charge_plan_json or {}
     appointment_plan = normalize_charging_plan(appointment_charge_plan_raw)
     status_plan = normalize_charging_plan(status_charge_plan_raw)
-    charge_plan = merge_charging_plans(appointment_plan, status_plan)
     if appointment_charge_plan_raw:
+        charge_plan = dict(appointment_plan)
+        for field in ("percent", "endTime", "cycles", "circulation", "recharge"):
+            if charge_plan.get(field) in (None, "") and status_plan.get(field) not in (
+                None,
+                "",
+            ):
+                charge_plan[field] = status_plan.get(field)
         charge_plan_source = "appointment_190"
-    elif config.get("3"):
-        charge_plan_source = "config_3"
+        charge_plan_enabled_source = (
+            "appointment_190"
+            if appointment_plan.get("isEnable") is not None
+            else "unknown"
+        )
     else:
-        charge_plan_source = "named_status"
+        charge_plan = dict(status_plan)
+        if config.get("3"):
+            charge_plan_source = "config_3"
+        elif status_charge_plan_raw:
+            charge_plan_source = "named_status"
+        else:
+            charge_plan_source = "unknown"
+        charge_plan_enabled_source = (
+            charge_plan_source
+            if status_plan.get("isEnable") is not None
+            else "unknown"
+        )
     if status_plan.get("percent") is not None:
         charge_limit_percent = status_plan.get("percent")
         charge_limit_source = "config_3" if config.get("3") else "named_status"
@@ -2592,6 +2699,7 @@ def normalize_vehicle(
             ),
             "charging_plan_updated_at": charge_plan.get("updateTime"),
             "charging_plan_source": charge_plan_source,
+            "charging_plan_enabled_source": charge_plan_enabled_source,
             "charging_schedule_capabilities": schedule_capabilities,
         },
         "climate_schedule": {
@@ -2669,6 +2777,7 @@ def normalize_vehicle(
             "status_signal_count": len(signal),
             "status_has_config": bool(config),
             "charging_plan_source": charge_plan_source,
+            "charging_plan_enabled_source": charge_plan_enabled_source,
             "charging_plan_start_raw": charge_plan.get("beginTime"),
             "charging_plan_end_raw": charge_plan.get("endTime"),
             "charging_plan_cycles_raw": charge_plan.get("cycles"),

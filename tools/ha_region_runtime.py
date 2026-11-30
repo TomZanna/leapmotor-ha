@@ -85,8 +85,10 @@ class RegionTests(unittest.IsolatedAsyncioTestCase):
         entry = Mock(entry_id='synthetic-eu', data={'username': 'synthetic', 'password': 'synthetic', 'device_id': 'synthetic'}, options={})
         coordinator = Mock(data={'vehicles': {}})
         coordinator.async_load_location_signs = AsyncMock()
+        coordinator.async_load_charging_schedule = AsyncMock()
         coordinator.async_config_entry_first_refresh = AsyncMock()
         coordinator.async_flush_location_signs = AsyncMock()
+        coordinator.async_flush_charging_schedule = AsyncMock()
         with (
             patch.object(leapmotor, 'LeapmotorApiClient') as client,
             patch.object(leapmotor, 'LeapmotorDataUpdateCoordinator', return_value=coordinator),

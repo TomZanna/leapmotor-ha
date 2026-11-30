@@ -1,7 +1,8 @@
 """Offline API regressions for reported charging and history faults."""
+from datetime import datetime
 import json
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from test_status_path_fallback import api
 
@@ -25,15 +26,18 @@ class ChargingTests(unittest.TestCase):
         }
         for model in ("T03", " t03 "):
             self.client._find_vehicle_by_vin.return_value.car_type = model
-            self.client.set_charge_limit("SYNTHETIC", 80)
-            self.client.set_charging_plan_enabled("SYNTHETIC", False)
+            with patch.object(
+                api, "_charging_now", return_value=datetime(2026, 12, 1, 15, 30)
+            ):
+                self.client.set_charge_limit("SYNTHETIC", 80)
+                self.client.set_charging_plan_enabled("SYNTHETIC", False)
             payloads = [json.loads(call.kwargs["cmd_content"])
                         for call in self.client._remote_control_raw.call_args_list]
             self.assertEqual(payloads, [
                 {"chargeEnable": 1, "chargesoc": 80, "starttime": "00:00",
                  "endtime": "06:00", "cycles": "1,2,3,4,5",
                  "circulation": 0, "recharge": 0},
-                {"chargeEnable": 0, "chargesoc": 90, "starttime": "00:00",
+                {"chargeEnable": 0, "chargesoc": 90, "starttime": "15:29",
                  "endtime": "06:00", "cycles": "1,2,3,4,5",
                  "circulation": 0, "recharge": 0},
             ])
@@ -156,7 +160,10 @@ class ChargingTests(unittest.TestCase):
             "chargeEnable": 1, "chargesoc": 100, "circulation": 0,
             "starttime": "20:16",
         }
-        self.client.set_charge_limit("SYNTHETIC", 80)
+        with patch.object(
+            api, "_charging_now", return_value=datetime(2026, 12, 1, 15, 30)
+        ):
+            self.client.set_charge_limit("SYNTHETIC", 80)
         payload = json.loads(
             self.client._remote_control_raw.call_args.kwargs["cmd_content"]
         )
@@ -172,14 +179,97 @@ class ChargingTests(unittest.TestCase):
         self.assertEqual(
             self.client.last_charging_plan_write["plan_source"], "appointment_190"
         )
+        self.assertEqual(
+            self.client.last_charging_plan_write["enabled_source"], "appointment_190"
+        )
+        self.assertFalse(self.client.last_charging_plan_write["neutralized"])
+        self.assertTrue(self.client.last_charging_plan_write["was_charging"])
         self.client._remote_control_raw.reset_mock()
-        self.client.set_charging_plan_enabled("SYNTHETIC", False)
+        with patch.object(
+            api, "_charging_now", return_value=datetime(2026, 12, 1, 15, 30)
+        ):
+            self.client.set_charging_plan_enabled("SYNTHETIC", False)
         payload = json.loads(
             self.client._remote_control_raw.call_args.kwargs["cmd_content"]
         )
         self.assertEqual(
             (payload["chargeEnable"], payload["starttime"], payload["chargesoc"]),
-            (0, "20:16", 100),
+            (0, "15:29", 100),
+        )
+        self.assertTrue(self.client.last_charging_plan_write["neutralized"])
+
+    def test_appointment_disabled_wins_over_stale_status(self):
+        self.client.get_vehicle_status.return_value = {"data": {
+            "config": {"3": {
+                "isEnable": 1, "percent": 95, "beginTime": "23:00",
+                "endTime": "07:00", "cycles": "1,1,1,1,1,1,1"}},
+            "signal": {"1149": 2},
+        }}
+        self.client.get_charge_schedule.return_value = {
+            "chargeEnable": 0, "chargesoc": 100, "circulation": 0,
+            "starttime": "20:16",
+        }
+        with patch.object(
+            api, "_charging_now", return_value=datetime(2026, 12, 1, 15, 30)
+        ):
+            self.client.set_charge_limit("SYNTHETIC", 80)
+        payload = json.loads(
+            self.client._remote_control_raw.call_args.kwargs["cmd_content"]
+        )
+        self.assertEqual(
+            (payload["chargeEnable"], payload["starttime"], payload["chargesoc"]),
+            (0, "15:29", 80),
+        )
+        self.assertTrue(self.client.last_charging_plan_write["neutralized"])
+        self.assertEqual(
+            self.client.last_charging_plan_write["enabled_source"],
+            "appointment_190",
+        )
+
+    def test_disabled_schedule_write_never_sends_future_start(self):
+        self.client.get_vehicle_status.return_value = {
+            "data": {"signal": {"1149": 2}}
+        }
+        self.client.get_charge_schedule.return_value = {
+            "chargeEnable": 0, "chargesoc": 100, "circulation": 0,
+            "starttime": "20:16",
+        }
+        with patch.object(
+            api, "_charging_now", return_value=datetime(2026, 12, 1, 15, 30)
+        ):
+            self.client.set_charging_schedule(
+                "SYNTHETIC", start_time="23:45"
+            )
+        payload = json.loads(
+            self.client._remote_control_raw.call_args.kwargs["cmd_content"]
+        )
+        self.assertEqual(
+            (payload["chargeEnable"], payload["starttime"]),
+            (0, "15:29"),
+        )
+
+    def test_unknown_enabled_during_charge_is_neutralized(self):
+        self.client.get_vehicle_status.return_value = {"data": {
+            "config": {"3": {"isEnable": 1, "percent": 95}},
+            "signal": {"1149": 2},
+        }}
+        self.client.get_charge_schedule.return_value = {
+            "chargesoc": 100, "circulation": 0, "starttime": "20:16",
+        }
+        with patch.object(
+            api, "_charging_now", return_value=datetime(2026, 12, 1, 15, 30)
+        ):
+            self.client.set_charge_limit("SYNTHETIC", 80)
+        payload = json.loads(
+            self.client._remote_control_raw.call_args.kwargs["cmd_content"]
+        )
+        self.assertEqual(
+            (payload["chargeEnable"], payload["starttime"]),
+            (0, "15:29"),
+        )
+        self.assertEqual(
+            self.client.last_charging_plan_write["enabled_source"],
+            "unknown_assumed_off_for_active_charge",
         )
 
     def test_t03_charge_limit_requires_active_charging(self):
@@ -236,11 +326,32 @@ class NormalizationTests(unittest.TestCase):
         self.assertEqual(charging["charging_planned_enabled"], 1)
         self.assertEqual(charging["charging_planned_start"], "20:16")
         self.assertEqual(charging["charging_plan_source"], "appointment_190")
+        self.assertEqual(
+            charging["charging_plan_enabled_source"], "appointment_190"
+        )
         self.assertEqual(charging["charge_limit_source"], "named_status")
         self.assertEqual(charging["charge_limit_percent"], 90)
         self.assertTrue(charging["charging_plan_complete"])
         self.assertFalse(
             charging["charging_schedule_capabilities"]["end_time"]
+        )
+
+    def test_appointment_disabled_ignores_stale_status_enable(self):
+        result = self.normalize(
+            "T03",
+            {"config": {"3": {"isEnable": 1, "beginTime": "23:00"}}},
+            charge_plan_json={
+                "chargeEnable": 0,
+                "chargesoc": 100,
+                "circulation": 0,
+                "starttime": "20:16",
+            },
+        )
+        charging = result["charging"]
+        self.assertEqual(charging["charging_planned_enabled"], 0)
+        self.assertEqual(charging["charging_planned_start"], "20:16")
+        self.assertEqual(
+            charging["charging_plan_enabled_source"], "appointment_190"
         )
 
     def test_climate_schedule_normalization(self):

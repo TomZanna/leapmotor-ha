@@ -162,6 +162,8 @@ class LeapmotorChargeLimitNumber(
         vehicle = self.vehicle_data["vehicle"]
         charging = self.vehicle_data["charging"]
         last_write = getattr(self.coordinator.client, "last_charging_plan_write", {}) or {}
+        if last_write.get("vin") != self.vin:
+            last_write = {}
         t03 = is_t03(vehicle.get("car_type"))
         writable = not t03 or charging.get("is_charging") is True
         return {
@@ -187,6 +189,19 @@ class LeapmotorChargeLimitNumber(
             "charging_plan_missing_fields": charging.get("charging_plan_missing_fields"),
             "charging_plan_source": charging.get("charging_plan_source"),
             "charging_plan_defaulted_fields": last_write.get("defaulted_fields"),
+            "charging_plan_enabled_source": charging.get(
+                "charging_plan_enabled_source"
+            )
+            or last_write.get("enabled_source"),
+            "charging_plan_neutralized": last_write.get("neutralized"),
+            "charging_plan_original_start": last_write.get("original_start"),
+            "charging_plan_effective_start": last_write.get("effective_start"),
+            "charging_plan_was_charging": last_write.get("was_charging"),
+            "charge_limit_write_paused_charge": bool(
+                last_write.get("was_charging") is True
+                and charging.get("is_charging") is False
+                and charging.get("is_plugged_in") is True
+            ),
             "charging_plan_mode": charging.get("charging_planned_mode"),
             "charging_plan_cycles": charging.get("charging_planned_cycles"),
             "charging_plan_circulation": charging.get("charging_planned_circulation"),
@@ -236,6 +251,15 @@ class LeapmotorChargeLimitNumber(
             result=result,
         )
         self.coordinator.set_charge_limit_request(self.vin, charge_limit_percent)
+        last_write = getattr(
+            self.coordinator.client, "last_charging_plan_write", {}
+        ) or {}
+        if last_write.get("effective_enabled") == 0:
+            # Keep the schedule switch off after a disabled-plan limit write,
+            # even when the cloud omits the enabled flag.
+            self.coordinator.set_charging_schedule_override(
+                self.vin, enabled=False
+            )
         await self.coordinator.async_request_refresh()
         self.coordinator.schedule_remote_followup_refresh(self.vin)
 
