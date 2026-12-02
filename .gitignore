@@ -13,3 +13,8 @@ custom_components/leapmotor/*.p12
 
 # Local release artifacts
 build/
+
+# Nix / direnv / local virtualenv
+.direnv/
+.venv/
+result
